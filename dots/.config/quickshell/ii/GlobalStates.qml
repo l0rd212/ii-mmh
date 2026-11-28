@@ -223,6 +223,33 @@ Singleton {
         ]);
     }
 
+    /// Standalone Gallery app (apps/gallery.qml). Runs in its own qs -p process so closing it
+    /// returns 100% of its memory to the OS; reuses the running instance via IPC when open.
+    function openGalleryApp(tab = "", path = ""): void {
+        if (!(Config.options?.galleryApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/gallery.qml");
+        const cleanTab = String(tab ?? "").trim();
+        const cleanPath = String(path ?? "").trim();
+        const floating = Config.options?.galleryApp?.openFloating ?? true;
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center; size 1240 780] env II_GALLERY_INITIAL_TAB=$TAB qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center; size 1240 780] env II_GALLERY_INITIAL_TAB=$TAB qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || II_GALLERY_INITIAL_TAB=\"$TAB\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null"
+            : "II_GALLERY_INITIAL_TAB=\"$TAB\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        if (cleanPath.length > 0) {
+            Quickshell.execDetached([
+                "bash", "-c",
+                "ENTRY=\"$1\"; TAB=\"$2\"; FILE=\"$3\"; qs -p \"$ENTRY\" ipc call gallery openPath \"$FILE\" >/dev/null 2>&1 || { " + launchScript + "; }",
+                "--", entry, cleanTab, cleanPath
+            ]);
+            return;
+        }
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; TAB=\"$2\"; qs -p \"$ENTRY\" ipc call gallery open \"$TAB\" >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, cleanTab
+        ]);
+    }
+
     property bool mediaControlsOpen: false
     property bool mediaControlsPinned: false
     // Names of screens showing the Always On Display (the OLED saver). Read by the desktop
@@ -1562,7 +1589,7 @@ Singleton {
     }
 
     function isScreenAllowedForBar(screen) {
-        if (!screen)
+        if (!screen || !root.barEnabled)
             return false;
         if (!Config.ready)
             return true;
@@ -2348,6 +2375,50 @@ Singleton {
     }
 
     IpcHandler {
+        target: "gallery"
+
+        function open(): void {
+            root.openGalleryApp("");
+        }
+
+        function openTab(tab: string): void {
+            root.openGalleryApp(tab);
+        }
+
+        function openPath(path: string): void {
+            root.openGalleryApp("", path);
+        }
+
+        function quit(): void {
+            Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/gallery.qml"), "ipc", "call", "gallery", "quit"]);
+        }
+
+        function setAvatar(path: string): void {
+            const src = String(path ?? "").trim();
+            if (!src || !Config.ready || !Config.options?.userProfile)
+                return;
+            const extMatch = /\.([a-zA-Z0-9]+)$/.exec(src);
+            const ext = extMatch ? extMatch[1].toLowerCase() : "png";
+            const dest = `${Directories.shellConfig}/profile.${ext}`;
+            const pngDest = `${Directories.shellConfig}/profile.png`;
+            Quickshell.execDetached([
+                "sh", "-c",
+                'mkdir -p "$1" && cp -f -- "$2" "$3" && cp -f -- "$2" "$4" && cp -f -- "$2" "$HOME/.face" 2>/dev/null || true',
+                "sh", Directories.shellConfig, src, dest, pngDest
+            ]);
+            Config.options.userProfile.imageStyle = "custom";
+            Config.options.userProfile.imagePath = "";
+            Config.options.userProfile.imagePath = dest;
+        }
+    }
+
+    GlobalShortcut {
+        name: "galleryOpen"
+        description: "Opens the standalone Gallery app"
+        onPressed: root.openGalleryApp("")
+    }
+
+    IpcHandler {
         target: "osd"
 
         function trigger(): void {
@@ -2598,6 +2669,7 @@ Singleton {
     // IPC and buttons open nothing instead of an empty window. Policies has no switch of
     // its own: it is off when none of its tabs is (mirrors SidebarPoliciesContent.tabs).
     // ii family only: the tablet drives its own shade through the same flags.
+    readonly property bool barEnabled: !Config.ready || !PanelFamily.isIi || (Config.options.bar.enable ?? true)
     readonly property bool dashboardEnabled: !Config.ready || !PanelFamily.isIi || (Config.options.sidebar.dashboardEnabled ?? true)
     readonly property bool policiesEnabled: {
         if (!Config.ready || !PanelFamily.isIi)
@@ -3086,6 +3158,44 @@ Singleton {
     property var isAppOnHomeScreenHandler: null
     property var clearHomeScreenAppsHandler: null
     property int homeScreenAppsRevision: 0
+
+    /// Launches a DesktopEntry (or DesktopAction) through Hyprland's exec
+    /// dispatcher pinned to the active workspace at launch time so switching
+    /// workspaces while the app starts keeps the new window on its origin
+    /// workspace. Falls back to `entry.execute()` when no command is exposed.
+    function launchDesktopEntry(entry, monitorName = ""): bool {
+        if (!entry)
+            return false;
+        const rawCmd = entry.command;
+        const cmdList = rawCmd ? Array.from(rawCmd).map(a => String(a)).filter(a => a.length > 0) : [];
+        if (cmdList.length === 0) {
+            entry.execute();
+            return true;
+        }
+        const quoteSh = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
+        const hasEnvPrefix = /^[A-Za-z_][A-Za-z0-9_]*=/.test(cmdList[0]);
+        const quotedArgs = (hasEnvPrefix ? ["env"].concat(cmdList) : cmdList).map(quoteSh).join(" ");
+        const runInTerminal = Boolean(entry.runInTerminal);
+        let shellCmd = runInTerminal
+            ? `exec ${Config.options.apps.terminal} -e ${quotedArgs}`
+            : `exec ${quotedArgs}`;
+        const workDir = String(entry.workingDirectory ?? "").trim();
+        if (workDir.length > 0)
+            shellCmd = `cd ${quoteSh(workDir)} && ${shellCmd}`;
+
+        const mon = monitorName
+            ? Hyprland.monitors.values.find(m => m.name === monitorName)
+            : Hyprland.focusedMonitor;
+        const wsId = mon?.activeWorkspace?.id ?? 0;
+        const rulePrefix = wsId > 0 ? `[workspace ${wsId} silent] ` : "";
+        const luaArg = (rulePrefix + shellCmd)
+            .replace(/\\/g, "\\\\")
+            .replace(/"/g, '\\"')
+            .replace(/\n/g, "\\n")
+            .replace(/\r/g, "\\r");
+        Hyprland.dispatch(`hl.dsp.exec_cmd("${luaArg}")`);
+        return true;
+    }
 
     function toggleLeftSidebar(monitorName, fromKeybind) {
         if (PanelFamily.nativeAppWindows) {

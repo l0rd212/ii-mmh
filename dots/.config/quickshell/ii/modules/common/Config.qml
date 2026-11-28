@@ -1122,7 +1122,7 @@ Singleton {
     //
     // Bump `currentConfigVersion` and add a matching block to `migrateRaw()`
     // whenever an existing key changes type or meaning.
-    readonly property int currentConfigVersion: 34
+    readonly property int currentConfigVersion: 35
     // Defaults have to be captured before the file lands, because deserializing
     // is what destroys them. FileView loads asynchronously, so at component
     // completion the adapter still holds nothing but the QML defaults.
@@ -1911,6 +1911,23 @@ Singleton {
                     "id": "phoneApps"
                 });
                 console.log("[Config] Added Phone apps search result group");
+            }
+        }
+
+        // v34 -> v35: Shell apps (Gallery, Clock, Notes, Calendar, Email, etc.) split
+        // out of Applications into their own section with higher default priority.
+        if (from < 35) {
+            const sectionOrder = raw.search?.sectionOrder;
+            if (Array.isArray(sectionOrder) && sectionOrder.length > 0
+                    && !sectionOrder.some(entry => String(entry?.id ?? entry) === "shellApps")) {
+                const ids = sectionOrder.map(entry => String(entry?.id ?? entry));
+                const appsIndex = ids.indexOf("apps");
+                const bestIndex = ids.indexOf("best");
+                const insertAt = appsIndex >= 0 ? appsIndex : (bestIndex >= 0 ? bestIndex + 1 : 0);
+                sectionOrder.splice(insertAt, 0, {
+                    "id": "shellApps"
+                });
+                console.log("[Config] Added Shell apps search result group above Applications");
             }
         }
 
@@ -5632,6 +5649,7 @@ Singleton {
             }
 
             property JsonObject bar: JsonObject {
+                property bool enable: true
                 property bool borderless: false
                 property bool expressiveGroupColor: false
                 property JsonObject clock: JsonObject {
@@ -7158,6 +7176,16 @@ Singleton {
             }
 
             /**
+             * Standalone Gallery app (apps/gallery.qml). Runs in its own qs -p process so closing
+             * it returns all memory to the OS. Preferences live in `${Directories.appsState}/gallery.json`.
+             */
+            property JsonObject galleryApp: JsonObject {
+                property bool enable: true
+                // Default: open as a centered floating window (1240x780).
+                property bool openFloating: true
+            }
+
+            /**
              * EasyEffects: the app, and how the quick switchers (island bubble, quick
              * toggle, bar widget, keybinds) behave. Edited from the app's settings page.
              */
@@ -7834,6 +7862,9 @@ Singleton {
                     },
                     {
                         "id": "best"
+                    },
+                    {
+                        "id": "shellApps"
                     },
                     {
                         "id": "apps"

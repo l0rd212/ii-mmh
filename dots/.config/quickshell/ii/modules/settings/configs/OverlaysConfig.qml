@@ -30,6 +30,36 @@ Item {
 
     // Super + Y is bound in the Hyprland config, which the shell's update never touches
     property bool modesKeybindFound: true
+    property bool galleryIsDefaultViewer: false
+    property bool galleryDefaultBusy: false
+    readonly property string galleryDefaultScript: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/gallery/set_default_viewer.sh`
+
+    function toggleGalleryDefaultViewer() {
+        if (galleryDefaultProc.running)
+            return;
+        overlaysConfigRoot.galleryDefaultBusy = true;
+        galleryDefaultProc.command = ["bash", overlaysConfigRoot.galleryDefaultScript,
+            overlaysConfigRoot.galleryIsDefaultViewer ? "disable" : "enable"];
+        galleryDefaultProc.running = true;
+    }
+
+    Process {
+        id: galleryDefaultProc
+        running: true
+        command: ["bash", overlaysConfigRoot.galleryDefaultScript, "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                overlaysConfigRoot.galleryDefaultBusy = false;
+                try {
+                    const res = JSON.parse(this.text || "{}");
+                    if (typeof res.isDefault === "boolean")
+                        overlaysConfigRoot.galleryIsDefaultViewer = res.isDefault;
+                } catch (e) {}
+            }
+        }
+        onExited: overlaysConfigRoot.galleryDefaultBusy = false
+    }
+
     Process {
         running: overlaysConfigRoot.modesAvailable
         command: ["grep", "-rqsF", "quickshell:modesToggle", `${FileUtils.trimFileProtocol(Directories.config)}/hypr`]
@@ -361,6 +391,84 @@ Item {
                     }
                     StyledToolTip {
                         text: Translation.tr("Open Hyprland Shortcuts to enable or edit the Calendar keybind.")
+                    }
+                }
+            }
+
+            AppCard {
+                id: galleryCard
+                width: shelf.cardWidth
+                height: shelf.cardHeight
+                accent: "tertiary"
+                symbol: "photo_library"
+                shape: MaterialShape.Shape.Cookie9Sided
+                title: Translation.tr("Gallery")
+                summary: Translation.tr("Standalone photo & video gallery with Albums and ii tools Phone Gallery. Runs in its own process and frees all RAM on close.")
+                keys: {
+                    const bind = HyprlandBinds.effective.find(row => row.kind === "bind"
+                        && String(row.action ?? "").includes("quickshell:galleryOpen"));
+                    if (!bind)
+                        return [];
+                    const mods = Array.from(bind.mods ?? []).map(m => m.charAt(0) + m.slice(1).toLowerCase());
+                    return mods.concat([String(bind.key ?? "").toUpperCase()]).filter(Boolean);
+                }
+                checked: Config.options.galleryApp?.enable ?? true
+                onToggled: value => {
+                    if (Config.ready && Config.options.galleryApp)
+                        Config.options.galleryApp.enable = value;
+                }
+                onOpenRequested: GlobalStates.openGalleryApp("")
+
+                ColorsChip {
+                    readonly property bool isFloating: Config.options.galleryApp?.openFloating ?? true
+                    symbol: isFloating ? "picture_in_picture_alt" : "grid_view"
+                    label: isFloating ? Translation.tr("Floating") : Translation.tr("Tiling")
+                    chosen: isFloating
+                    colContent: galleryCard.colOnPlate
+                    colChosen: galleryCard.colStrong
+                    colOnChosen: galleryCard.colOnStrong
+                    onClicked: {
+                        if (Config.ready && Config.options.galleryApp)
+                            Config.options.galleryApp.openFloating = !isFloating;
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Toggle whether Gallery opens as a centered floating window (1240×780) or tiled.")
+                    }
+                }
+
+                ColorsChip {
+                    readonly property bool hasShortcut: galleryCard.keys.length > 0
+                    symbol: "keyboard"
+                    label: hasShortcut ? Translation.tr("Shortcut") : Translation.tr("Set shortcut")
+                    chosen: hasShortcut
+                    colContent: galleryCard.colOnPlate
+                    colChosen: galleryCard.colStrong
+                    colOnChosen: galleryCard.colOnStrong
+                    onClicked: {
+                        HyprlandGui.openTab("shortcuts");
+                        GlobalStates.openSettingsPage("hyprland");
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Open Hyprland Shortcuts to enable or edit the Gallery keybind.")
+                    }
+                }
+
+                ColorsChip {
+                    symbol: overlaysConfigRoot.galleryIsDefaultViewer ? "verified" : "photo_library"
+                    label: overlaysConfigRoot.galleryDefaultBusy
+                        ? Translation.tr("Updating…")
+                        : (overlaysConfigRoot.galleryIsDefaultViewer
+                            ? Translation.tr("Default viewer")
+                            : Translation.tr("Set as default"))
+                    chosen: overlaysConfigRoot.galleryIsDefaultViewer
+                    colContent: galleryCard.colOnPlate
+                    colChosen: galleryCard.colStrong
+                    colOnChosen: galleryCard.colOnStrong
+                    onClicked: overlaysConfigRoot.toggleGalleryDefaultViewer()
+                    StyledToolTip {
+                        text: overlaysConfigRoot.galleryIsDefaultViewer
+                            ? Translation.tr("Gallery is your default Linux photo viewer. Click to restore your previous viewer.")
+                            : Translation.tr("One-click setup to make Gallery your default Linux photo viewer in file managers.")
                     }
                 }
             }
