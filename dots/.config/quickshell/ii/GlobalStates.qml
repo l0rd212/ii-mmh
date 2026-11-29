@@ -120,9 +120,35 @@ Singleton {
     /// A reminder the Reminders tab should open in its editor, consumed on arrival.
     property string reminderToOpen: ""
 
+    /// Standalone Clock app (apps/clock.qml). Runs in its own qs -p process so closing it
+    /// returns 100% of its memory to the OS while alarms/timers keep running in the shell.
     function openClockApp(tab = ""): void {
-        root.clockAppPendingTab = String(tab ?? "");
-        root.clockAppOpen = true;
+        if (!(Config.options?.clockApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/clock.qml");
+        const cleanTab = String(tab ?? "").trim();
+        const floating = Config.options?.clockApp?.openFloating ?? true;
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center] env II_CLOCK_INITIAL_TAB=$TAB qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center] env II_CLOCK_INITIAL_TAB=$TAB qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || II_CLOCK_INITIAL_TAB=\"$TAB\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null"
+            : "II_CLOCK_INITIAL_TAB=\"$TAB\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; TAB=\"$2\"; qs -p \"$ENTRY\" ipc call clock open \"$TAB\" >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, cleanTab
+        ]);
+    }
+
+    function closeClockApp(): void {
+        Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/clock.qml"), "ipc", "call", "clock", "quit"]);
+    }
+
+    function toggleClockApp(): void {
+        const entry = Quickshell.shellPath("apps/clock.qml");
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call clock quit >/dev/null 2>&1 || qs -c ii ipc call clock open >/dev/null 2>&1",
+            "--", entry
+        ]);
     }
 
     /// The EasyEffects app window, built on demand like the clock app.
@@ -247,6 +273,25 @@ Singleton {
             "bash", "-c",
             "ENTRY=\"$1\"; TAB=\"$2\"; qs -p \"$ENTRY\" ipc call gallery open \"$TAB\" >/dev/null 2>&1 || { " + launchScript + "; }",
             "--", entry, cleanTab
+        ]);
+    }
+
+    /// Standalone File Manager app (apps/filemanager.qml). Runs in its own qs -p process so closing
+    /// it returns 100% of its memory to the OS; reuses the running instance via IPC when open.
+    function openFileManagerApp(path = "", newTab = false): void {
+        if (!(Config.options?.fileManagerApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/filemanager.qml");
+        const cleanPath = String(path ?? "").trim();
+        const floating = Config.options?.fileManagerApp?.openFloating ?? true;
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center; size 1440 860] env II_FILEMANAGER_INITIAL_PATH=$TARGET qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center; size 1440 860] env II_FILEMANAGER_INITIAL_PATH=$TARGET qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || II_FILEMANAGER_INITIAL_PATH=\"$TARGET\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null"
+            : "II_FILEMANAGER_INITIAL_PATH=\"$TARGET\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        const ipcMethod = newTab ? "openTab" : "open";
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; TARGET=\"$2\"; qs -p \"$ENTRY\" ipc call filemanager " + ipcMethod + " \"$TARGET\" >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, cleanPath
         ]);
     }
 
@@ -2375,6 +2420,48 @@ Singleton {
     }
 
     IpcHandler {
+        target: "clock"
+
+        function open(): void {
+            root.openClockApp("");
+        }
+
+        function openTab(tab: string): void {
+            root.openClockApp(String(tab ?? ""));
+        }
+
+        function close(): void {
+            root.closeClockApp();
+        }
+
+        function quit(): void {
+            root.closeClockApp();
+        }
+
+        function toggle(): void {
+            root.toggleClockApp();
+        }
+    }
+
+    GlobalShortcut {
+        name: "clockOpen"
+        description: "Opens the standalone Clock app"
+        onPressed: root.openClockApp("")
+    }
+
+    GlobalShortcut {
+        name: "clockToggle"
+        description: "Toggles the standalone Clock app"
+        onPressed: root.toggleClockApp()
+    }
+
+    GlobalShortcut {
+        name: "clockClose"
+        description: "Closes the standalone Clock app"
+        onPressed: root.closeClockApp()
+    }
+
+    IpcHandler {
         target: "gallery"
 
         function open(): void {
@@ -2416,6 +2503,32 @@ Singleton {
         name: "galleryOpen"
         description: "Opens the standalone Gallery app"
         onPressed: root.openGalleryApp("")
+    }
+
+    IpcHandler {
+        target: "filemanager"
+
+        function open(): void {
+            root.openFileManagerApp("");
+        }
+
+        function openPath(path: string): void {
+            root.openFileManagerApp(String(path ?? ""), false);
+        }
+
+        function openTab(path: string): void {
+            root.openFileManagerApp(String(path ?? ""), true);
+        }
+
+        function quit(): void {
+            Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/filemanager.qml"), "ipc", "call", "filemanager", "quit"]);
+        }
+    }
+
+    GlobalShortcut {
+        name: "fileManagerOpen"
+        description: "Opens the standalone File Manager app"
+        onPressed: root.openFileManagerApp("")
     }
 
     IpcHandler {

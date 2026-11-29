@@ -141,11 +141,53 @@ Item {
                 symbol: "alarm"
                 shape: MaterialShape.Shape.Sunny
                 title: Translation.tr("Clock")
-                summary: Translation.tr("Alarms, world clock, timers, stopwatch and pomodoro. They keep running when it is closed.")
-                keys: ["Super", "Alt", "T"]
+                summary: Translation.tr("Alarms, world clock, timers, stopwatch and pomodoro. Runs in its own process and frees all RAM on close; services stay active in the shell.")
+                keys: {
+                    const bind = HyprlandBinds.effective.find(row => row.kind === "bind"
+                        && (String(row.action ?? "").includes("quickshell:clockOpen")
+                            || String(row.action ?? "").includes("quickshell:clockToggle")));
+                    if (!bind)
+                        return [];
+                    const mods = Array.from(bind.mods ?? []).map(m => m.charAt(0) + m.slice(1).toLowerCase());
+                    return mods.concat([String(bind.key ?? "").toUpperCase()]).filter(Boolean);
+                }
                 checked: Config.options.clockApp?.enable ?? true
                 onToggled: value => { if (Config.ready && Config.options.clockApp) Config.options.clockApp.enable = value; }
                 onOpenRequested: GlobalStates.openClockApp("")
+
+                ColorsChip {
+                    readonly property bool isFloating: Config.options.clockApp?.openFloating ?? true
+                    symbol: isFloating ? "picture_in_picture_alt" : "grid_view"
+                    label: isFloating ? Translation.tr("Floating") : Translation.tr("Tiling")
+                    chosen: isFloating
+                    colContent: clockCard.colOnPlate
+                    colChosen: clockCard.colStrong
+                    colOnChosen: clockCard.colOnStrong
+                    onClicked: {
+                        if (Config.ready && Config.options.clockApp)
+                            Config.options.clockApp.openFloating = !isFloating;
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Toggle whether Clock opens as a centered floating window or tiled.")
+                    }
+                }
+
+                ColorsChip {
+                    readonly property bool hasShortcut: clockCard.keys.length > 0
+                    symbol: "keyboard"
+                    label: hasShortcut ? Translation.tr("Shortcut") : Translation.tr("Set shortcut")
+                    chosen: hasShortcut
+                    colContent: clockCard.colOnPlate
+                    colChosen: clockCard.colStrong
+                    colOnChosen: clockCard.colOnStrong
+                    onClicked: {
+                        HyprlandGui.openTab("shortcuts");
+                        GlobalStates.openSettingsPage("hyprland");
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Open Hyprland Shortcuts to enable or edit the Clock keybind.")
+                    }
+                }
             }
 
             AppCard {
@@ -469,6 +511,65 @@ Item {
                         text: overlaysConfigRoot.galleryIsDefaultViewer
                             ? Translation.tr("Gallery is your default Linux photo viewer. Click to restore your previous viewer.")
                             : Translation.tr("One-click setup to make Gallery your default Linux photo viewer in file managers.")
+                    }
+                }
+            }
+
+            AppCard {
+                id: fileManagerCard
+                width: shelf.cardWidth
+                height: shelf.cardHeight
+                accent: "primary"
+                symbol: "folder_open"
+                shape: MaterialShape.Shape.Sunny
+                title: Translation.tr("File Manager")
+                summary: Translation.tr("Standalone Material 3 Expressive file manager. Runs in its own process and frees all RAM on close.")
+                keys: {
+                    const bind = HyprlandBinds.effective.find(row => row.kind === "bind"
+                        && String(row.action ?? "").includes("quickshell:fileManagerOpen"));
+                    if (!bind)
+                        return [];
+                    const mods = Array.from(bind.mods ?? []).map(m => m.charAt(0) + m.slice(1).toLowerCase());
+                    return mods.concat([String(bind.key ?? "").toUpperCase()]).filter(Boolean);
+                }
+                checked: Config.options.fileManagerApp?.enable ?? true
+                onToggled: value => {
+                    if (Config.ready && Config.options.fileManagerApp)
+                        Config.options.fileManagerApp.enable = value;
+                }
+                onOpenRequested: GlobalStates.openFileManagerApp("")
+
+                ColorsChip {
+                    readonly property bool isFloating: Config.options.fileManagerApp?.openFloating ?? true
+                    symbol: isFloating ? "picture_in_picture_alt" : "grid_view"
+                    label: isFloating ? Translation.tr("Floating") : Translation.tr("Tiling")
+                    chosen: isFloating
+                    colContent: fileManagerCard.colOnPlate
+                    colChosen: fileManagerCard.colStrong
+                    colOnChosen: fileManagerCard.colOnStrong
+                    onClicked: {
+                        if (Config.ready && Config.options.fileManagerApp)
+                            Config.options.fileManagerApp.openFloating = !isFloating;
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Toggle whether File Manager opens as a centered floating window (1440×860) or tiled.")
+                    }
+                }
+
+                ColorsChip {
+                    readonly property bool hasShortcut: fileManagerCard.keys.length > 0
+                    symbol: "keyboard"
+                    label: hasShortcut ? Translation.tr("Shortcut") : Translation.tr("Set shortcut")
+                    chosen: hasShortcut
+                    colContent: fileManagerCard.colOnPlate
+                    colChosen: fileManagerCard.colStrong
+                    colOnChosen: fileManagerCard.colOnStrong
+                    onClicked: {
+                        HyprlandGui.openTab("shortcuts");
+                        GlobalStates.openSettingsPage("hyprland");
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Open Hyprland Shortcuts to enable or edit the File Manager keybind.")
                     }
                 }
             }
