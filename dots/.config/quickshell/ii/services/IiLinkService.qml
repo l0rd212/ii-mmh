@@ -122,6 +122,7 @@ Singleton {
     readonly property bool drawEnabled: root.opts?.draw?.enable ?? true
     readonly property bool presentEnabled: root.opts?.present?.enable ?? true
     readonly property bool usageEnabled: root.opts?.usage?.enable ?? true
+    readonly property bool vitalsEnabled: root.opts?.vitals?.enable ?? false
     // Touch frames go straight to the helper's input thread; it only needs telling.
     onTouchpadEnabledChanged: root.send({ op: "config", touchpad: root.touchpadEnabled })
     onPresentEnabledChanged: {
@@ -722,7 +723,7 @@ Singleton {
         { id: "scratchpad", name: Translation.tr("Scratchpad"), icon: "inventory_2", toggle: true }
     ]
     readonly property var allowedActions: root.remoteEnabled ? root.actions : []
-    readonly property var capabilities: (root.remoteEnabled ? ["remote", "workspaces", "modes", "presets", "unlock"] : [])
+    readonly property var capabilities: (root.remoteEnabled ? ["remote", "workspaces", "modes", "presets", "unlock", "unlockBio"] : [])
         .concat(root.remoteEnabled ? ["display", "modeActions"] : [])
         .concat(root.powerEnabled ? ["power"] : [])
         .concat(root.audioEnabled ? ["audio"] : [])
@@ -754,6 +755,7 @@ Singleton {
         .concat(root.cameraEnabled ? ["camera"] : [])
         .concat(root.micEnabled ? ["mic"] : [])
         .concat(root.usageEnabled ? ["usage"] : [])
+        .concat(root.vitalsEnabled ? ["vitals"] : [])
         .concat(["mirrorRadio", "quiet", "have", "fileLane"])
 
     /// True while at least one wireless scrcpy session is active on the shell.
@@ -2383,6 +2385,32 @@ Singleton {
                 root.phoneUsageUpdated(dates, sessions);
             Qt.callLater(root._flushPhoneUsageQueue);
         }
+    }
+
+    // ── Vitals (health data) ────────────────────────────────────────────
+    // VitalsService keeps the store and decides what to ask; this only finds the phone
+    // and carries the messages. Referencing the service here is what creates it.
+
+    readonly property string vitalsDev: {
+        if (!root.vitalsEnabled)
+            return "";
+        for (const id of Object.keys(root.connections)) {
+            if ((root.phoneCaps[id] ?? []).includes("vitals"))
+                return id;
+        }
+        return "";
+    }
+    onVitalsDevChanged: {
+        if (root.vitalsDev !== "")
+            VitalsService.connected();
+    }
+
+    /// Sends a `get` for vitals to the phone that shares them; false when none does.
+    function sendVitals(message): bool {
+        if (root.vitalsDev === "")
+            return false;
+        root.sendTo(root.vitalsDev, message);
+        return true;
     }
 
     // ── Do Not Disturb, both ways ───────────────────────────────────────
@@ -4965,6 +4993,30 @@ Singleton {
         ctx.tryRemoteUnlock(arg);
     }
 
+    function _runUnlockBio(dev, id): void {
+        if (!root.remoteEnabled) {
+            root.sendTo(dev, { t: "err", id: id, code: "disabled" });
+            return;
+        }
+        if (!GlobalStates.screenLocked) {
+            root.sendTo(dev, { t: "ok", id: id });
+            return;
+        }
+        const ctx = GlobalStates.activeLockContext;
+        if (!ctx) {
+            console.warn("[IiLink] unlockBio: activeLockContext is null");
+            root.sendTo(dev, { t: "err", id: id, code: "unavailable" });
+            return;
+        }
+        if (root._pendingUnlock !== null) {
+            root.sendTo(dev, { t: "err", id: id, code: "busy" });
+            return;
+        }
+        root._pendingUnlock = { dev: dev, id: id };
+        unlockTimeoutTimer.restart();
+        ctx.tryRemoteBiometricUnlock();
+    }
+
     // ── Public API ──────────────────────────────────────────────────────
     function startPairing(): void {
         root.lastPaired = null;
@@ -5124,6 +5176,10 @@ Singleton {
                 root._runUnlock(dev, id, m.arg);
                 return;
             }
+            if (action === "unlockBio") {
+                root._runUnlockBio(dev, id);
+                return;
+            }
             if (action === "live")
                 why = root.pcLiveEnabled ? root._runLive(m.arg) : "disabled";
             else if (action === "focus")
@@ -5246,6 +5302,11 @@ Singleton {
         case "phoneUsage":
             if (root.usageEnabled)
                 root._savePhoneUsage(dev, m);
+            return;
+        case "vitals":
+        case "vitalsRoute":
+            if (dev === root.vitalsDev)
+                VitalsService.handleMessage(m);
             return;
         case "caps": {
             // Before the caps: assigning them wakes the senders that read it.
