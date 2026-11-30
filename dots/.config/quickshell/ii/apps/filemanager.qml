@@ -26,14 +26,36 @@ ApplicationWindow {
     id: root
 
     visible: true
-    width: Math.min(1600, Math.round((Screen.width || 1920) * 0.88))
+    // The sidebar is always open, so the bento grid needs the full desktop width.
+    // Height is intentionally unchanged from Phase 0.
+    width: Math.min(1920, Math.round((Screen.width || 1920) * 0.96))
     height: Math.min(900, Math.round((Screen.height || 1080) * 0.84))
     minimumWidth: 880
     minimumHeight: 560
     title: "File Manager"
     color: FileManagerStyle.colSurface
 
-    onClosing: Qt.quit()
+    onClosing: {
+        TransferService.shutdown();
+        FileManagerService.releasePhoneGallery();
+        Qt.quit();
+    }
+
+    Connections {
+        target: TransferService
+        function onTransferFinished(job) {
+            if (!job) return;
+            const verb = job.op === "move" ? Translation.tr("Moved") : Translation.tr("Copied");
+            store.showToast(
+                `${verb} ${job.count} ${job.count === 1 ? Translation.tr("item") : Translation.tr("items")} → ${job.toName}`,
+                job.op === "move" ? "drive_file_move" : "content_copy", "", null
+            );
+        }
+        function onTransferFailed(job) {
+            if (!job) return;
+            store.showToast(String(job.error || Translation.tr("Transfer failed")), "error", "", null);
+        }
+    }
 
     readonly property alias fmStore: store
 
@@ -94,30 +116,27 @@ ApplicationWindow {
             const dest = String(hit.dest);
             const sameRoot = FileManagerService.rootMountOf(paths[0]) === FileManagerService.rootMountOf(dest);
             const doCopy = copyMode || !sameRoot;
-            const doneCb = res => {
-                if (res && res.ok) {
-                    const destPaths = Array.isArray(res.destPaths) ? res.destPaths : [];
-                    if (!doCopy)
+            const samePaneImmediate = !doCopy && hit.kind === "folder" && hit.paneId === store.dragSourcePaneId;
+            if (samePaneImmediate) {
+                FileManagerService.moveItems(paths, dest, res => {
+                    if (res && res.ok) {
                         store.setSel([], "");
-                    if (hit.kind === "pane" && hit.paneIndex !== undefined && hit.paneIndex >= 0 && destPaths.length > 0) {
-                        store.focusPane(hit.paneIndex);
-                        store.setSel(destPaths, destPaths[0], hit.paneIndex);
+                        store.showToast(
+                            Translation.tr("Moved %1 %2 to %3")
+                                .arg(paths.length)
+                                .arg(paths.length === 1 ? Translation.tr("item") : Translation.tr("items"))
+                                .arg(hit.label),
+                            "drive_file_move", "", null
+                        );
+                    } else {
+                        store.showToast(String(res?.error ?? Translation.tr("Transfer failed")), "error", "", null);
                     }
-                    store.showToast(
-                        (doCopy ? Translation.tr("Copied %1 %2 to %3") : Translation.tr("Moved %1 %2 to %3"))
-                            .arg(paths.length)
-                            .arg(paths.length === 1 ? Translation.tr("item") : Translation.tr("items"))
-                            .arg(hit.label),
-                        doCopy ? "content_copy" : "drive_file_move", "", null
-                    );
-                } else {
-                    store.showToast(String(res?.error ?? Translation.tr("Transfer failed")), "error", "", null);
-                }
-            };
-            if (doCopy)
-                FileManagerService.copyItems(paths, dest, doneCb);
-            else
-                FileManagerService.moveItems(paths, dest, doneCb);
+                });
+            } else {
+                if (!doCopy)
+                    store.setSel([], "");
+                TransferService.enqueue(paths, dest, doCopy ? "copy" : "move");
+            }
         }
 
         onDragEnded: {
@@ -156,6 +175,8 @@ ApplicationWindow {
         }
 
         function quit(): void {
+            TransferService.shutdown();
+            FileManagerService.releasePhoneGallery();
             Qt.quit();
         }
     }
@@ -226,6 +247,11 @@ ApplicationWindow {
                             const sel = store.activePane?.sel ?? [];
                             if (sel.length > 0)
                                 store.setClip(sel, cut ? "cut" : "copy");
+                        }
+
+                        onPasteRequested: {
+                            const fv = panesHost.activeFolderView();
+                            if (fv) fv.pasteHere("");
                         }
 
                         onRenameRequested: {
