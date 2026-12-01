@@ -437,52 +437,31 @@ FocusScope {
         root._marqueeBaseSel = [];
     }
 
-    // ── Drag-and-drop initiation & target hit-testing ───────────────────
-    function startItemDrag(item, winX: real, winY: real, copyMode: bool): void {
+    // ── Native Linux Drag-and-Drop initiation ───────────────────────────
+    function prepareItemDrag(item, copyMode: bool): void {
+        if (!item || !item.path || root.isTrash)
+            return;
+        const count = root.selMap[item.path] ? Math.max(1, (root.selList ?? []).length) : 1;
+        const label = count > 1
+            ? `${String(item.name ?? "")} +${count - 1}`
+            : String(item.name ?? "");
+        root.store.prepareDragChip(count, label, copyMode);
+    }
+
+    function startItemDrag(item, copyMode: bool): void {
         if (!item || !item.path || root.isTrash)
             return;
         root.store.focusPane(root.paneIndex);
-        let paths = root.selMap[item.path] ? (root.selList ?? []).slice() : [item.path];
+        const paths = root.selMap[item.path] ? (root.selList ?? []).slice() : [item.path];
         if (!root.selMap[item.path])
             root.store.setSel([item.path], item.path, root.paneIndex);
-        root.store.startDrag(paths, String(item.name ?? ""), String(root.pane?.id ?? ""), winX, winY, copyMode);
+        const label = paths.length > 1
+            ? `${String(item.name ?? "")} +${paths.length - 1}`
+            : String(item.name ?? "");
+        root.store.startNativeDrag(paths, label, String(root.pane?.id ?? ""), copyMode);
     }
 
     function updateDropHover(winX: real, winY: real): var {
-        if (!root.store?.dragActive || !root.dragSurface) {
-            root.clearDropHover();
-            return null;
-        }
-        const localPt = root.dragSurface.mapToItem(root, winX, winY);
-        if (localPt.x < 0 || localPt.y < 0 || localPt.x > root.width || localPt.y > root.height) {
-            root.clearDropHover();
-            return null;
-        }
-        const dragPaths = root.store.dragPaths ?? [];
-        let hoverIdx = -1;
-        if (root.viewMode === "grid" && fileGrid.visible) {
-            const gp = root.dragSurface.mapToItem(fileGrid, winX, winY);
-            if (gp.x >= 0 && gp.y >= 0 && gp.x <= fileGrid.width && gp.y <= fileGrid.height)
-                hoverIdx = fileGrid.indexAt(gp.x + fileGrid.contentX, gp.y + fileGrid.contentY);
-        } else if (root.viewMode === "list" && fileList.visible) {
-            const lp = root.dragSurface.mapToItem(fileList, winX, winY);
-            if (lp.x >= 0 && lp.y >= 0 && lp.x <= fileList.width && lp.y <= fileList.height)
-                hoverIdx = fileList.indexAt(lp.x + fileList.contentX, lp.y + fileList.contentY);
-        }
-        if (hoverIdx >= 0 && hoverIdx < root.visibleItems.length) {
-            const cand = root.visibleItems[hoverIdx];
-            if (cand && (cand.isDir || cand.kind === "folder") && !root.isTrash && dragPaths.indexOf(cand.path) < 0) {
-                root.overFolderPath = cand.path;
-                root.paneDropOver = false;
-                return { kind: "folder", dest: cand.path, label: String(cand.name ?? ""), paneId: String(root.pane?.id ?? ""), paneIndex: root.paneIndex };
-            }
-        }
-        if (root.canWrite && String(root.pane?.id ?? "") !== root.store.dragSourcePaneId) {
-            root.overFolderPath = "";
-            root.paneDropOver = true;
-            return { kind: "pane", dest: root.loc, label: Translation.tr(root.store.locationLabel(root.loc)), paneId: String(root.pane?.id ?? ""), paneIndex: root.paneIndex };
-        }
-        root.clearDropHover();
         return null;
     }
 
@@ -524,6 +503,7 @@ FocusScope {
 
     // ── Selection & File Actions ────────────────────────────────────────
     function selectItem(item, mouse): void {
+        root.commitActiveRenameNow();
         root.store.focusPane(root.paneIndex);
         const path = String(item?.path ?? "");
         const list = root.visibleItems ?? [];
@@ -595,9 +575,11 @@ FocusScope {
             return;
         FileManagerService.createFolder(root.loc, "", res => {
             if (res && res.ok && res.item) {
+                root.store.recordCreated([res.item.path], Translation.tr("New folder"));
                 root.reload();
                 root.store.setSel([res.item.path], res.item.path, root.paneIndex);
                 root.store.setPane({ renaming: res.item.path }, root.paneIndex);
+                root.store.showToast(Translation.tr("Folder created"), "create_new_folder", Translation.tr("Undo"), () => root.store.undo());
             } else {
                 root.store.showToast(String(res?.error ?? Translation.tr("Failed to create folder")), "error", "", null);
             }
@@ -609,24 +591,40 @@ FocusScope {
             return;
         FileManagerService.createFile(root.loc, name, res => {
             if (res && res.ok && res.item) {
+                root.store.recordCreated([res.item.path], Translation.tr("New file"));
                 root.reload();
                 root.store.setSel([res.item.path], res.item.path, root.paneIndex);
                 root.store.setPane({ renaming: res.item.path }, root.paneIndex);
+                root.store.showToast(Translation.tr("File created"), "note_add", Translation.tr("Undo"), () => root.store.undo());
             } else {
                 root.store.showToast(String(res?.error ?? Translation.tr("Failed to create file")), "error", "", null);
             }
         });
     }
 
+    // A left click on the page (empty space or another item) saves the open rename.
+    function commitActiveRenameNow(): void {
+        const path = String(root.renamingPath ?? "");
+        if (path.length === 0)
+            return;
+        const input = root.store.activeRenameInput;
+        const typed = (input && typeof input.text === "string") ? input.text : "";
+        const slash = path.lastIndexOf("/");
+        root.commitRename({ path: path, name: slash >= 0 ? path.slice(slash + 1) : path }, typed);
+    }
+
     function commitRename(item, newName: string): void {
+        root.store.activeRenameInput = null;
         root.store.setPane({ renaming: "" }, root.paneIndex);
         const clean = String(newName ?? "").trim();
         if (clean.length === 0 || clean === String(item?.name ?? ""))
             return;
         FileManagerService.renameItem(item.path, clean, res => {
             if (res && res.ok) {
+                root.store.recordRename(item.path, res.newPath, item.name);
                 root.reload();
                 root.store.setSel([res.newPath], res.newPath, root.paneIndex);
+                root.store.showToast(Translation.tr("Renamed"), "drive_file_rename_outline", Translation.tr("Undo"), () => root.store.undo());
             } else {
                 root.store.showToast(String(res?.error ?? Translation.tr("Rename failed")), "error", "", null);
             }
@@ -639,15 +637,35 @@ FocusScope {
             return;
         FileManagerService.trashItems(list, res => {
             if (res && res.ok) {
+                root.store.recordTrash(list);
                 root.store.setSel([], "", root.paneIndex);
                 root.reload();
                 root.trashMutated();
                 root.store.showToast(
                     Translation.tr("%1 %2 moved to trash").arg(list.length).arg(list.length === 1 ? Translation.tr("item") : Translation.tr("items")),
-                    "delete", "", null
+                    "delete", Translation.tr("Undo"), () => root.store.undo()
                 );
             } else {
                 root.store.showToast(String(res?.error ?? Translation.tr("Failed to move to trash")), "error", "", null);
+            }
+        });
+    }
+
+    function duplicateSelection(paths): void {
+        const list = Array.isArray(paths) ? paths.filter(Boolean).slice() : [];
+        if (list.length === 0 || !root.canWrite)
+            return;
+        FileManagerService.duplicateItems(list, res => {
+            if (res && res.ok) {
+                const created = Array.isArray(res.created) ? res.created : [];
+                root.store.recordCreated(created, Translation.tr("Duplicate"));
+                FileManagerService.directoryMutated(root.loc);
+                root.store.showToast(
+                    Translation.tr("Duplicated %1 %2").arg(list.length).arg(list.length === 1 ? Translation.tr("item") : Translation.tr("items")),
+                    "file_copy", Translation.tr("Undo"), () => root.store.undo()
+                );
+            } else {
+                root.store.showToast(String(res?.error ?? Translation.tr("Duplicate failed")), "error", "", null);
             }
         });
     }
@@ -726,24 +744,99 @@ FocusScope {
         }
 
         const isDir = !!(item.isDir || item.kind === "folder");
-        const g1 = [{ icon: "open_in_new", label: isDir ? Translation.tr("Open") : Translation.tr("Open"), shortcut: "Enter", onClick: () => root.openItem(item) }];
+        const lowerName = String(item.name ?? "").toLowerCase();
+        const isArchive = !isDir && (
+            lowerName.endsWith(".zip") || lowerName.endsWith(".jar") || lowerName.endsWith(".cbz")
+            || lowerName.endsWith(".tar") || lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz")
+            || lowerName.endsWith(".tar.xz") || lowerName.endsWith(".txz")
+            || lowerName.endsWith(".tar.bz2") || lowerName.endsWith(".tbz2") || lowerName.endsWith(".tbz")
+            || lowerName.endsWith(".tar.zst") || lowerName.endsWith(".tzst")
+            || lowerName.endsWith(".tar.lz4") || lowerName.endsWith(".tar.lzma") || lowerName.endsWith(".tar.lz")
+            || lowerName.endsWith(".7z") || lowerName.endsWith(".rar") || lowerName.endsWith(".cbr")
+            || lowerName.endsWith(".gz") || lowerName.endsWith(".bz2") || lowerName.endsWith(".xz")
+            || lowerName.endsWith(".zst") || lowerName.endsWith(".lz4")
+        );
+        const g1 = [{ icon: "open_in_new", label: Translation.tr("Open"), shortcut: "Enter", onClick: () => root.openItem(item) }];
         if (isDir) {
             g1.push({ icon: "tab", label: Translation.tr("Open in new tab"), onClick: () => root.store.newTab(item.path) });
             if (root.split && root.otherIndex >= 0)
                 g1.push({ icon: "view_column_2", label: Translation.tr("Open in other pane"), onClick: () => root.store.navigate(item.path, root.otherIndex) });
+            g1.push({ icon: "terminal", label: Translation.tr("Open in terminal"), onClick: () => FileManagerService.openInTerminal(item.path) });
         }
 
         const g2 = [
             { icon: "content_cut", label: Translation.tr("Cut"), shortcut: "Ctrl+X", disabled: !root.canWrite, onClick: () => root.store.setClip(ids, "cut") },
-            { icon: "content_copy", label: Translation.tr("Copy"), shortcut: "Ctrl+C", onClick: () => root.store.setClip(ids, "copy") }
+            { icon: "content_copy", label: Translation.tr("Copy"), shortcut: "Ctrl+C", onClick: () => root.store.setClip(ids, "copy") },
+            { icon: "file_copy", label: Translation.tr("Duplicate"), shortcut: "Ctrl+D", disabled: !root.canWrite, onClick: () => root.duplicateSelection(ids) }
         ];
         if (isDir && root.store?.clip && root.store.clip.paths && root.store.clip.paths.length > 0)
             g2.push({ icon: "content_paste", label: Translation.tr("Paste inside"), onClick: () => root.pasteHere(item.path) });
-        g2.push({ icon: "drive_file_rename_outline", label: Translation.tr("Rename"), shortcut: "F2", disabled: many || !root.canWrite, onClick: () => root.store.setPane({ renaming: item.path }, root.paneIndex) });
+        g2.push({ icon: "drive_file_rename_outline", label: Translation.tr("Rename"), shortcut: "F2 · Ctrl+R", disabled: many || !root.canWrite, onClick: () => root.store.setPane({ renaming: item.path }, root.paneIndex) });
+        if (!many && root.canWrite) {
+            g2.push({ icon: "link", label: Translation.tr("Create symlink"), onClick: () => {
+                FileManagerService.createSymlink(item.path, res => {
+                    if (res && res.ok) {
+                        FileManagerService.directoryMutated(root.loc);
+                        root.store.showToast(Translation.tr("Symlink created"), "link", "", null);
+                    } else {
+                        root.store.showToast(String(res?.error ?? Translation.tr("Symlink failed")), "error", "", null);
+                    }
+                });
+            } });
+        }
+        if (isArchive && !many && root.canWrite) {
+            g2.push({ icon: "folder_zip", label: Translation.tr("Extract here"), onClick: () => {
+                root.store.showToast(Translation.tr("Extracting %1…").arg(item.name), "folder_zip", "", null);
+                FileManagerService.extractArchive(item.path, root.loc, res => {
+                    if (res && res.ok) {
+                        FileManagerService.directoryMutated(root.loc);
+                        root.store.showToast(Translation.tr("Extracted %1").arg(item.name), "check_circle", "", null);
+                    } else {
+                        root.store.showToast(String(res?.error ?? Translation.tr("Extraction failed")), "error", "", null);
+                    }
+                });
+            } });
+        }
+        if (root.canWrite) {
+            g2.push({ icon: "archive", label: Translation.tr("Compress to .zip"), onClick: () => {
+                const archName = many ? "archive.zip" : (String(item.name ?? "archive") + ".zip");
+                const destArchive = root.loc.endsWith("/") ? (root.loc + archName) : (root.loc + "/" + archName);
+                FileManagerService.compressItems(ids, destArchive, res => {
+                    if (res && res.ok) {
+                        FileManagerService.directoryMutated(root.loc);
+                        root.store.showToast(Translation.tr("Created %1").arg(archName), "archive", "", null);
+                    } else {
+                        root.store.showToast(String(res?.error ?? Translation.tr("Compression failed")), "error", "", null);
+                    }
+                });
+            } });
+        }
+
         const g3 = [
-            { icon: "star", label: root.store.isStarred(item.path) ? Translation.tr("Remove from starred") : Translation.tr("Add to starred"), onClick: () => root.store.toggleStar(ids) },
-            { icon: "info", label: Translation.tr("Properties"), shortcut: "Alt+Enter", onClick: () => root.store.setDetails("pinned") }
+            { icon: "star", label: root.store.isStarred(item.path) ? Translation.tr("Remove from starred") : Translation.tr("Add to starred"), onClick: () => root.store.toggleStar(ids) }
         ];
+        if (isDir && !many) {
+            const isPinned = root.store.isPinnedFolder(item.path);
+            g3.push({
+                icon: isPinned ? "keep_off" : "push_pin",
+                label: isPinned ? Translation.tr("Unpin from sidebar") : Translation.tr("Pin to sidebar"),
+                onClick: () => {
+                    if (isPinned) {
+                        root.store.unpinFolder(item.path);
+                        root.store.showToast(Translation.tr("Unpinned %1").arg(item.name), "keep_off", "", null);
+                    } else {
+                        root.store.pinFolder(item.path);
+                        root.store.showToast(Translation.tr("Pinned %1 to sidebar").arg(item.name), "push_pin", "", null);
+                    }
+                }
+            });
+        }
+        g3.push({ icon: "content_paste_go", label: Translation.tr("Copy path"), onClick: () => {
+            Quickshell.clipboardText = ids.join("\n");
+            root.store.showToast(Translation.tr("Copied path"), "content_copy", "", null);
+        } });
+        g3.push({ icon: "info", label: Translation.tr("Properties"), shortcut: "Alt+Enter", onClick: () => root.store.setDetails("pinned") });
+
         const g4 = [
             { icon: "delete", label: Translation.tr("Move to trash"), shortcut: "Del", danger: true, disabled: !root.canWrite, onClick: () => root.trashSelection(ids) }
         ];
@@ -779,6 +872,11 @@ FocusScope {
     Keys.onPressed: event => {
         if (!root.active || root.renamingPath.length > 0)
             return;
+        if (newFabMenu.open && event.key === Qt.Key_Escape) {
+            newFabMenu.close();
+            event.accepted = true;
+            return;
+        }
         const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
         const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
         if (ctrl && event.key === Qt.Key_A) {
@@ -894,9 +992,9 @@ FocusScope {
                 }
             }
 
-            // M3E Tile Size Preview Slider (grid mode)
+            // M3E Item Size Preview Slider (grid & list modes)
             M3ESplitTrackSlider {
-                visible: root.viewMode === "grid" && !root.isTrash
+                visible: !root.isTrash
                 Layout.alignment: Qt.AlignBottom
                 from: 88
                 to: 240
@@ -951,6 +1049,7 @@ FocusScope {
                 preventStealing: true
                 onPressed: mouse => {
                     if (mouse.button === Qt.LeftButton) {
+                        root.commitActiveRenameNow();
                         root.beginMarquee(mouse.x, mouse.y, mouse.modifiers);
                     } else if (mouse.button === Qt.RightButton) {
                         root.forceActiveFocus();
@@ -1065,11 +1164,13 @@ FocusScope {
                     onDoubleClicked: root.openItem(modelData)
                     onContextMenuRequested: (gx, gy) => root.openItemContextMenu(modelData, gx, gy)
                     onRenameCommitted: newName => root.commitRename(modelData, newName)
-                    onRenameCancelled: root.store.setPane({ renaming: "" }, root.paneIndex)
-                    onDragStarted: (wx, wy, copyMode) => root.startItemDrag(modelData, wx, wy, copyMode)
-                    onDragMoved: (wx, wy, copyMode) => root.store.updateDrag(wx, wy, copyMode)
-                    onDragDropped: (wx, wy, copyMode) => root.store.finishDrag(wx, wy, copyMode)
-                    onDragCancelled: root.store.cancelDrag()
+                    onRenameCancelled: {
+                        root.store.activeRenameInput = null;
+                        root.store.setPane({ renaming: "" }, root.paneIndex);
+                    }
+                    onRenameInputActivated: input => root.store.activeRenameInput = input
+                    onDragPrepared: copyMode => root.prepareItemDrag(modelData, copyMode)
+                    onDragStarted: copyMode => root.startItemDrag(modelData, copyMode)
                 }
             }
 
@@ -1157,7 +1258,7 @@ FocusScope {
                     TouchpadScrollHandler {
                         id: listScroll
                         flickable: fileList
-                        forceEnabled: true
+                        forceEnabled: root.store ? root.store.smoothScroll : true
                         bounce: true
                         scrollAllowed: !root.marqueePressed && fileList.visible
                     }
@@ -1168,6 +1269,7 @@ FocusScope {
                         required property var modelData
                         width: fileList.width
                         item: modelData
+                        tileSize: root.tileSize
                         selected: !!root.selMap[modelData.path]
                         cut: !!root.cutMap[modelData.path]
                         dropOver: root.overFolderPath === modelData.path
@@ -1183,11 +1285,13 @@ FocusScope {
                         onDoubleClicked: root.openItem(modelData)
                         onContextMenuRequested: (gx, gy) => root.openItemContextMenu(modelData, gx, gy)
                         onRenameCommitted: newName => root.commitRename(modelData, newName)
-                        onRenameCancelled: root.store.setPane({ renaming: "" }, root.paneIndex)
-                        onDragStarted: (wx, wy, copyMode) => root.startItemDrag(modelData, wx, wy, copyMode)
-                        onDragMoved: (wx, wy, copyMode) => root.store.updateDrag(wx, wy, copyMode)
-                        onDragDropped: (wx, wy, copyMode) => root.store.finishDrag(wx, wy, copyMode)
-                        onDragCancelled: root.store.cancelDrag()
+                        onRenameCancelled: {
+                            root.store.activeRenameInput = null;
+                            root.store.setPane({ renaming: "" }, root.paneIndex);
+                        }
+                        onRenameInputActivated: input => root.store.activeRenameInput = input
+                        onDragPrepared: copyMode => root.prepareItemDrag(modelData, copyMode)
+                        onDragStarted: copyMode => root.startItemDrag(modelData, copyMode)
                     }
                 }
             }
@@ -1210,6 +1314,254 @@ FocusScope {
                     dashLength: 6
                     gapLength: 4
                     radius: 14
+                }
+            }
+
+            // ── Native Linux / Wayland DropArea (internal & external drops) ─
+            DropArea {
+                id: externalDropArea
+                anchors.fill: parent
+                enabled: root.canWrite && !root.isVirtual && root.loc.length > 0
+                keys: ["text/uri-list"]
+                z: 40
+
+                property string hoverTargetLabel: ""
+                property bool showExternalOverlay: false
+
+                function isInternalDrag(ev): bool {
+                    if (root.store.dragActive)
+                        return true;
+                    const fmts = ev?.formats ?? [];
+                    return fmts.indexOf("application/x-ii-fm-drag") !== -1;
+                }
+
+                function hasUriOffer(ev): bool {
+                    if (!ev)
+                        return false;
+                    if (ev.hasUrls)
+                        return true;
+                    const fmts = ev.formats ?? [];
+                    return fmts.indexOf("text/uri-list") !== -1;
+                }
+
+                function _uriToLocalPath(raw: string): string {
+                    const s = String(raw ?? "").trim();
+                    if (s.length === 0 || s.startsWith("#"))
+                        return "";
+                    let rest = "";
+                    if (s.startsWith("file://localhost/"))
+                        rest = s.slice(16);
+                    else if (s.startsWith("file:///"))
+                        rest = s.slice(7);
+                    else if (s.startsWith("file://"))
+                        rest = s.slice(7);
+                    else
+                        return "";
+                    try {
+                        rest = decodeURIComponent(rest);
+                    } catch (e) {}
+                    return rest.startsWith("/") ? rest : "";
+                }
+
+                function extractDroppedPaths(drop): var {
+                    const out = [];
+                    const seen = {};
+                    const add = raw => {
+                        const p = _uriToLocalPath(raw);
+                        if (p.length > 0 && !seen[p]) {
+                            seen[p] = true;
+                            out.push(p);
+                        }
+                    };
+                    const urls = drop.urls ?? [];
+                    for (let i = 0; i < urls.length; i++)
+                        add(urls[i]);
+                    if (out.length === 0 && typeof drop.getDataAsString === "function") {
+                        const text = String(drop.getDataAsString("text/uri-list") ?? "");
+                        const lines = text.split(/\r?\n/);
+                        for (let i = 0; i < lines.length; i++)
+                            add(lines[i]);
+                    }
+                    if (out.length === 0 && root.store.dragActive) {
+                        const localPaths = root.store.dragPaths ?? [];
+                        for (let i = 0; i < localPaths.length; i++) {
+                            const p = String(localPaths[i] ?? "");
+                            if (p.length > 0 && !seen[p]) {
+                                seen[p] = true;
+                                out.push(p);
+                            }
+                        }
+                    }
+                    return out;
+                }
+
+                function resolveDropTarget(localX: real, localY: real, internal: bool): var {
+                    const dragPaths = internal ? (root.store.dragPaths ?? []) : [];
+                    let hoverIdx = -1;
+                    if (root.viewMode === "grid" && fileGrid.visible) {
+                        const gp = externalDropArea.mapToItem(fileGrid, localX, localY);
+                        if (gp.x >= 0 && gp.y >= 0 && gp.x <= fileGrid.width && gp.y <= fileGrid.height)
+                            hoverIdx = fileGrid.indexAt(gp.x + fileGrid.contentX, gp.y + fileGrid.contentY);
+                    } else if (root.viewMode === "list" && fileList.visible) {
+                        const lp = externalDropArea.mapToItem(fileList, localX, localY);
+                        if (lp.x >= 0 && lp.y >= 0 && lp.x <= fileList.width && lp.y <= fileList.height)
+                            hoverIdx = fileList.indexAt(lp.x + fileList.contentX, lp.y + fileList.contentY);
+                    }
+                    if (hoverIdx >= 0 && hoverIdx < root.visibleItems.length) {
+                        const cand = root.visibleItems[hoverIdx];
+                        if (cand && (cand.isDir || cand.kind === "folder") && !root.isTrash && dragPaths.indexOf(cand.path) < 0) {
+                            root.overFolderPath = cand.path;
+                            root.paneDropOver = false;
+                            return { kind: "folder", dest: String(cand.path), label: String(cand.name ?? "") };
+                        }
+                    }
+                    root.overFolderPath = "";
+                    const samePane = internal && String(root.pane?.id ?? "") === String(root.store.dragSourcePaneId ?? "");
+                    if (samePane) {
+                        root.paneDropOver = false;
+                        return null;
+                    }
+                    root.paneDropOver = internal;
+                    return { kind: "pane", dest: root.loc, label: root.titleText };
+                }
+
+                function _handleDragMove(drag): void {
+                    if (!externalDropArea.hasUriOffer(drag)) {
+                        drag.accepted = false;
+                        externalDropArea.showExternalOverlay = false;
+                        root.clearDropHover();
+                        return;
+                    }
+                    const internal = externalDropArea.isInternalDrag(drag);
+                    const target = externalDropArea.resolveDropTarget(drag.x, drag.y, internal);
+                    if (!target) {
+                        // Keep drag.accepted = true so onPositionChanged continues firing as pointer moves onto subfolders
+                        drag.accepted = true;
+                        externalDropArea.showExternalOverlay = false;
+                        externalDropArea.hoverTargetLabel = "";
+                        return;
+                    }
+                    externalDropArea.hoverTargetLabel = target.label;
+                    externalDropArea.showExternalOverlay = !internal;
+                    drag.accept(drag.proposedAction === Qt.MoveAction ? Qt.MoveAction : Qt.CopyAction);
+                }
+                onEntered: drag => externalDropArea._handleDragMove(drag)
+                onPositionChanged: drag => externalDropArea._handleDragMove(drag)
+                onExited: {
+                    root.clearDropHover();
+                    externalDropArea.hoverTargetLabel = "";
+                    externalDropArea.showExternalOverlay = false;
+                }
+                onDropped: drop => {
+                    const internal = externalDropArea.isInternalDrag(drop);
+                    const target = externalDropArea.resolveDropTarget(drop.x, drop.y, internal);
+                    root.clearDropHover();
+                    externalDropArea.hoverTargetLabel = "";
+                    externalDropArea.showExternalOverlay = false;
+                    if (!target) {
+                        drop.accepted = false;
+                        return;
+                    }
+                    const paths = externalDropArea.extractDroppedPaths(drop);
+                    if (paths.length === 0) {
+                        drop.accepted = false;
+                        return;
+                    }
+                    const dest = target.dest;
+                    const sameRoot = FileManagerService.rootMountOf(paths[0]) === FileManagerService.rootMountOf(dest);
+                    const copyRequested = internal
+                        ? (root.store.dragCopyMode || drop.proposedAction === Qt.CopyAction || !sameRoot)
+                        : (drop.proposedAction !== Qt.MoveAction);
+                    const op = copyRequested ? "copy" : "move";
+
+                    const filtered = [];
+                    for (let i = 0; i < paths.length; i++) {
+                        const p = paths[i];
+                        if (p === dest || dest.startsWith(p + "/"))
+                            continue;
+                        const sl = p.lastIndexOf("/");
+                        const par = sl <= 0 ? "/" : p.slice(0, sl);
+                        if (op === "move" && par === dest)
+                            continue;
+                        filtered.push(p);
+                    }
+                    if (filtered.length === 0) {
+                        drop.accepted = false;
+                        return;
+                    }
+
+                    if (internal)
+                        root.store.internalDropHandled = true;
+
+                    const samePaneImmediate = internal && op === "move" && target.kind === "folder"
+                        && String(root.pane?.id ?? "") === String(root.store.dragSourcePaneId ?? "");
+                    if (samePaneImmediate) {
+                        FileManagerService.moveItems(filtered, dest, res => {
+                            if (res && res.ok) {
+                                const destPaths = (res && Array.isArray(res.destPaths)) ? res.destPaths : [];
+                                root.store.recordMove(filtered, dest, destPaths);
+                                root.store.setSel([], "");
+                                root.store.showToast(
+                                    Translation.tr("Moved %1 %2 to %3")
+                                        .arg(filtered.length)
+                                        .arg(filtered.length === 1 ? Translation.tr("item") : Translation.tr("items"))
+                                        .arg(target.label),
+                                    "drive_file_move", Translation.tr("Undo"), () => root.store.undo()
+                                );
+                            } else {
+                                root.store.showToast(String(res?.error ?? Translation.tr("Transfer failed")), "error", "", null);
+                            }
+                        });
+                    } else {
+                        if (internal && op === "move")
+                            root.store.setSel([], "");
+                        TransferService.enqueue(filtered, dest, op);
+                    }
+                    drop.accept(op === "move" ? Qt.MoveAction : Qt.CopyAction);
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    radius: 24
+                    color: Qt.alpha(FileManagerStyle.colTertiaryContainer, 0.24)
+                    visible: externalDropArea.containsDrag && externalDropArea.showExternalOverlay
+
+                    DashedBorder {
+                        anchors.fill: parent
+                        color: FileManagerStyle.colTertiary
+                        borderWidth: 2
+                        dashLength: 8
+                        gapLength: 6
+                        radius: 24
+                    }
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        implicitWidth: dropLabelRow.implicitWidth + 28
+                        implicitHeight: 42
+                        radius: 21
+                        color: FileManagerStyle.colTertiaryContainer
+
+                        Row {
+                            id: dropLabelRow
+                            anchors.centerIn: parent
+                            spacing: 8
+                            MaterialSymbol {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "download"
+                                iconSize: 18
+                                color: FileManagerStyle.colOnTertiaryContainer
+                            }
+                            StyledText {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Translation.tr("Drop files into %1").arg(externalDropArea.hoverTargetLabel || root.titleText)
+                                font.pixelSize: 13
+                                font.weight: Font.Bold
+                                color: FileManagerStyle.colOnTertiaryContainer
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1417,83 +1769,50 @@ FocusScope {
         }
     }
 
-    // ── Bottom-right Hover-Expanding FAB (slides away when selection bar open) ─
-    RippleButton {
-        id: fab
+    // ── Bottom-right "New" FAB menu (Actions.tsx:FabMenu) ──────────────
+    // Replaces the old single-action folder FAB: hover label, staggered action
+    // pills, primary paste pill and real file/folder creation via the service.
+    M3EFabMenu {
+        id: newFabMenu
         visible: root.canWrite
-        readonly property bool hiddenBySel: root.selList.length > 0
+        enabled: root.canWrite
+        hidden: root.selList.length > 0
+        label: Translation.tr("New")
+        labelAxes: FileManagerStyle.axesRoundBold
+
+        colFab: FileManagerStyle.colTertiaryContainer
+        colFabHover: FileManagerStyle.colTertiaryContainerHover
+        colOnFab: FileManagerStyle.colOnTertiaryContainer
+        colFabOpen: FileManagerStyle.colTertiary
+        colOnFabOpen: FileManagerStyle.colOnTertiary
+        colPill: FileManagerStyle.colTertiaryContainer
+        colPillHover: FileManagerStyle.colTertiaryContainerHover
+        colOnPill: FileManagerStyle.colOnTertiaryContainer
+        colPrimaryPill: FileManagerStyle.colPrimary
+        colPrimaryPillHover: FileManagerStyle.colPrimaryHover
+        colOnPrimaryPill: FileManagerStyle.colOnPrimary
+
         readonly property bool hasClip: !!(root.store?.clip && root.store.clip.paths && root.store.clip.paths.length > 0)
 
-        anchors.right: parent.right
-        anchors.rightMargin: 20
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: hiddenBySel ? -72 : 20
-        opacity: hiddenBySel ? 0.0 : 1.0
-        enabled: !hiddenBySel
-        z: 20
-
-        implicitHeight: 56
-        implicitWidth: fab.hovered ? (fabLbl.implicitWidth + 78) : 56
-        buttonRadius: 18
-        padding: 0
-        colBackground: FileManagerStyle.colTertiaryContainer
-        colBackgroundHover: FileManagerStyle.colTertiaryContainerHover
-
-        Behavior on anchors.bottomMargin {
-            enabled: !FileManagerStyle.reducedMotion
-            animation: FileManagerStyle.motionDefault.numberAnimation.createObject(this)
-        }
-        Behavior on opacity {
-            enabled: !FileManagerStyle.reducedMotion
-            animation: FileManagerStyle.motionFast.numberAnimation.createObject(this)
-        }
-        Behavior on implicitWidth {
-            enabled: !FileManagerStyle.reducedMotion
-            animation: FileManagerStyle.motionDefault.numberAnimation.createObject(this)
-        }
-
-        StyledRectangularShadow {
-            target: fab
-        }
-
-        onClicked: fab.hasClip ? root.pasteHere("") : root.createNewFolder()
-
-        contentItem: Item {
-            anchors.fill: parent
-            clip: true
-
-            Row {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 0
-
-                StyledText {
-                    id: fabLbl
-                    anchors.verticalCenter: parent.verticalCenter
-                    leftPadding: 20
-                    rightPadding: 4
-                    opacity: fab.hovered ? 1.0 : 0.0
-                    text: fab.hasClip
-                        ? Translation.tr("Paste %1").arg(root.store.clip.paths.length)
-                        : Translation.tr("New folder")
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                    font.variableAxes: FileManagerStyle.axesRound
-                    color: FileManagerStyle.colOnTertiaryContainer
-                }
-
-                Item {
-                    width: 56
-                    height: 56
-                    MaterialSymbol {
-                        anchors.centerIn: parent
-                        text: fab.hasClip ? "content_paste" : "create_new_folder"
-                        iconSize: 24
-                        fill: 1
-                        color: FileManagerStyle.colOnTertiaryContainer
-                    }
-                }
+        actions: {
+            const list = [];
+            if (root.hasClip) {
+                const n = root.store.clip.paths.length;
+                list.push({
+                    icon: "content_paste",
+                    label: Translation.tr("Paste %1 %2").arg(n).arg(n === 1 ? Translation.tr("item") : Translation.tr("items")),
+                    primary: true,
+                    onClick: () => root.pasteHere("")
+                });
             }
+            list.push({ icon: "create_new_folder", label: Translation.tr("Folder"), onClick: () => root.createNewFolder() });
+            list.push({ icon: "note_add", label: Translation.tr("Text file"), onClick: () => root.createNewFile("New file.txt") });
+            list.push({ icon: "markdown", label: Translation.tr("Markdown note"), onClick: () => root.createNewFile("Note.md") });
+            list.push({ icon: "code", label: Translation.tr("Python script"), onClick: () => root.createNewFile("script.py") });
+            list.push({ icon: "description", label: Translation.tr("Document"), onClick: () => root.createNewFile("Untitled document.docx") });
+            list.push({ icon: "table_chart", label: Translation.tr("Spreadsheet"), onClick: () => root.createNewFile("Untitled spreadsheet.xlsx") });
+            list.push({ icon: "slideshow", label: Translation.tr("Presentation"), onClick: () => root.createNewFile("Untitled presentation.pptx") });
+            return list;
         }
     }
 }
