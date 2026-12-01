@@ -8,6 +8,7 @@ import qs
 import qs.modules.common
 import qs.modules.common.widgets
 import qs.modules.ii.dynamicIsland.core
+import qs.modules.ii.overview
 import qs.services
 
 /**
@@ -820,21 +821,21 @@ Item {
             active: content.overviewBuilt
             visible: (content.overviewVisible || content.overviewFade > 0.01) && opacity > 0.01
             opacity: content.overviewFade
-            source: active ? Quickshell.shellPath("modules/ii/overview/OverviewWidget.qml") : ""
-
             transform: [
                 Translate {
                     y: (1.0 - content.overviewFade) * 16
                 }
             ]
-
-            Binding { target: overviewLoader.item; property: "hosted"; value: true; when: overviewLoader.item !== null }
-            Binding { target: overviewLoader.item; property: "panelWindow"; value: content.overviewPanelWindow; when: overviewLoader.item !== null }
-            Binding { target: overviewLoader.item; property: "monitorIndex"; value: content.overviewMonitorIndex; when: overviewLoader.item !== null }
-            Binding { target: overviewLoader.item; property: "gridRows"; value: content.overviewRows; when: overviewLoader.item !== null }
-            Binding { target: overviewLoader.item; property: "gridColumns"; value: content.overviewColumns; when: overviewLoader.item !== null }
-            Binding { target: overviewLoader.item; property: "fixedScale"; value: content.overviewScale; when: overviewLoader.item !== null }
-            Binding { target: overviewLoader.item; property: "suppressEntrance"; value: false; when: overviewLoader.item !== null }
+            sourceComponent: OverviewWidget {
+                hosted: true
+                panelWindow: content.overviewPanelWindow
+                monitorIndex: content.overviewMonitorIndex
+                gridRows: content.overviewRows
+                gridColumns: content.overviewColumns
+                fixedScale: content.overviewScale
+                suppressEntrance: false
+            }
+            
         }
 
         // ── A picked colour, and an incoming transfer ────────────────────────────
