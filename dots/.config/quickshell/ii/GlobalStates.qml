@@ -3310,7 +3310,12 @@ Singleton {
             ? Hyprland.monitors.values.find(m => m.name === monitorName)
             : Hyprland.focusedMonitor;
         const wsId = mon?.activeWorkspace?.id ?? 0;
-        const rulePrefix = wsId > 0 ? `[workspace ${wsId} silent] ` : "";
+        // Apps listed in apps.noPinOnLaunch (desktop id or StartupWMClass)
+        // skip the pin so their Hyprland window rules decide the workspace.
+        const noPin = Array.from(Config.options.apps.noPinOnLaunch ?? []).map(s => String(s).toLowerCase());
+        const ids = [entry.id, entry.startupClass].map(s => String(s ?? "").toLowerCase()).filter(s => s.length > 0);
+        const pin = wsId > 0 && !ids.some(i => noPin.includes(i));
+        const rulePrefix = pin ? `[workspace ${wsId} silent] ` : "";
         const luaArg = (rulePrefix + shellCmd)
             .replace(/\\/g, "\\\\")
             .replace(/"/g, '\\"')
