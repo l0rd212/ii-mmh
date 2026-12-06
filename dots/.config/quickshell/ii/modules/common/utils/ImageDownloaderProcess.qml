@@ -11,7 +11,8 @@ Process {
     required property string filePath;
     required property string sourceUrl;
     property string downloadUserAgent: Config.options?.networking.userAgent ?? ""
-    
+    property string referer: ""
+
     function processFilePath() {
         return StringUtils.shellSingleQuoteEscape(FileUtils.trimFileProtocol(filePath));
     }
@@ -19,37 +20,39 @@ Process {
     function processSourceUrl() {
         return StringUtils.shellSingleQuoteEscape(sourceUrl);
     }
-        property string referer: ""
 
     function curlRefererArg() {
-        if (!referer) {
-            return "";
-        }
+        if (!referer) return "";
         return ` -e '${StringUtils.shellSingleQuoteEscape(referer)}'`;
     }
-    
+
     function curlUserAgentArg() {
-        if (!downloadUserAgent) {
-            return "";
-        }
+        if (!downloadUserAgent) return "";
         return ` -H 'User-Agent: ${StringUtils.shellSingleQuoteEscape(downloadUserAgent)}'`;
     }
 
     running: true
-    command: ["bash", "-c", 
-        `mkdir -p "$(dirname '${processFilePath()}')"; [ -s '${processFilePath()}' ] || curl -sSL '${processSourceUrl()}'${curlUserAgentArg()}${curlRefererArg()} -o '${processFilePath()}' && file '${processFilePath()}'`
+    // 1. un fichier en cache qui n'est pas une image est supprimé
+    // 2. -f : pas d'écriture sur erreur HTTP ; écriture dans .part
+    // 3. le .part n'est validé (mv) que si son type MIME est image/*
+    // 4. `file -b` : sortie sans le chemin, donc le regex ne peut pas matcher dedans
+    command: ["bash", "-c",
+        `f='${processFilePath()}'; u='${processSourceUrl()}'; mkdir -p "$(dirname "$f")"; `
+        + `if [ -s "$f" ] && ! file -b --mime-type "$f" | grep -q '^image/'; then rm -f "$f"; fi; `
+        + `if [ ! -s "$f" ]; then `
+        + `curl -fsSL${curlUserAgentArg()}${curlRefererArg()} "$u" -o "$f.part" `
+        + `&& file -b --mime-type "$f.part" | grep -q '^image/' `
+        + `&& mv "$f.part" "$f" || { rm -f "$f.part"; exit 1; }; fi; `
+        + `file -b "$f"`
     ]
     stdout: StdioCollector {
         id: imageSizeOutputCollector
         onStreamFinished: {
             const output = imageSizeOutputCollector.text.trim();
+            if (output.length === 0) return; // échec ou non-image : pas de done
             const match = output.match(/(\d+)\s*x\s*(\d+)/);
-
-            if (match) {
-                const width = Number(match[1]);
-                const height = Number(match[2]);
-                root.done(root.filePath, width, height);
-            }
+            // AVIF et certains formats n'exposent pas de dimensions : on émet quand même avec 0
+            root.done(root.filePath, match ? Number(match[1]) : 0, match ? Number(match[2]) : 0);
         }
     }
 }

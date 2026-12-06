@@ -41,6 +41,7 @@ Button {
         running: root.manualDownload && root.previewSourceUrl.length > 0
         filePath: root.filePath
         sourceUrl: root.previewSourceUrl
+        downloadUserAgent: Booru.apiClientUserAgent
         referer: root.previewSourceUrl.includes("gelbooru.com") ? "https://gelbooru.com/" : ""
         onDone: (path, width, height) => {
             imageObject.source = ""
