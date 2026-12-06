@@ -4591,6 +4591,27 @@ Singleton {
                         property real y: 200
                         property int widgetSize: 100
                     }
+                    property JsonObject github_contributions: JsonObject {
+                        property string colorMode: "github" // "github" | "theme"
+                        property bool showStats: true
+                        property bool showLegend: true
+                        property bool showLabels: true
+                        property bool highlightToday: true
+                    }
+                    property JsonObject github_contributions_2x1: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                    }
+                    property JsonObject github_contributions_1x2: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                    }
                     property JsonObject weather_hourly: JsonObject {
                         property bool enable: false
                         property string placementStrategy: "free"
@@ -5245,6 +5266,7 @@ Singleton {
                 property bool wpeNoAutoMute: false
                 property bool wpeNoAudioProcessing: false
                 property int wpeFps: 30
+                property int wpeRecordDuration: 15
                 property string wpeScreenSpan: ""
                 property string wpeScaling: "default"
                 property bool wpeDisableMouse: false
@@ -6687,6 +6709,19 @@ Singleton {
                 // Settings -> Hyprland shows only what a normal desktop needs until this is on.
                 // Everything the compositor can be told, and the prose explaining why, is behind it.
                 property bool advancedSettings: false
+
+                // Shell-owned bar behavior for Hyprland's scrolling layout.
+                property JsonObject layout: JsonObject {
+                    property JsonObject scrolling: JsonObject {
+                        property JsonObject workspace: JsonObject {
+                            // Options: merge, none
+                            // merge: stacked windows in one column share one split icon.
+                            // none (default; "Do not merge" in GUI): one normal
+                            // icon per window, as before column merging.
+                            property string columnIcons: "none"
+                        }
+                    }
+                }
             }
 
             property JsonObject idle: JsonObject {
@@ -7007,6 +7042,7 @@ Singleton {
 
             property JsonObject media: JsonObject {
                 property bool filterDuplicatePlayers: true
+                property bool showUntaggedMedia: true
                 property string priorityPlayer: ""
                 property bool preferMusicPlayers: false
                 property bool dynamicAlbumColors: true
@@ -7153,6 +7189,7 @@ Singleton {
              */
             property JsonObject notes: JsonObject {
                 property bool enable: true
+                property bool openFloating: true
                 /**
                  * The defaults a new note starts from, and the one timing the editor has.
                  *

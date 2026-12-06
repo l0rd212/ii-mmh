@@ -22,28 +22,48 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+MD_EXTS = {"md", "mdx"}
+ROM_EXTS = {"nsp", "xci", "rvz", "gcm", "chd", "cso", "gba", "gb", "gbc", "sfc", "smc", "z64", "nds"}
+VEC_EXTS = {"svg", "eps", "ai"}
+FNT_EXTS = {"ttf", "otf", "woff", "woff2"}
+MDL_EXTS = {"obj", "glb", "gltf", "fbx", "stl", "dae", "3ds", "3mf"}
+EBK_EXTS = {"epub", "mobi", "azw3", "cbz", "cbr"}
+DB_EXTS = {"db", "sqlite", "sqlite3", "sqlitedb", "mdb"}
+KEY_EXTS = {"pem", "key", "pub", "crt", "cer", "p12", "gpg", "asc"}
+SUB_EXTS = {"srt", "vtt", "ass", "ssa", "sub"}
+COD_NAMES = {
+    "dockerfile", "docker-compose.yml", "makefile", "cmakelists.txt",
+    "package.json", "build.gradle.kts", ".gitignore", "nginx.conf", "tailwind.config.js",
+}
 IMG_EXTS = {
-    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "svg",
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif",
     "raw", "cr3", "nef", "arw", "dng", "tiff", "tif", "ico",
 }
 VID_EXTS = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "wmv", "ogv", "3gp"}
 AUD_EXTS = {"mp3", "flac", "wav", "ogg", "m4a", "opus", "aac", "wma", "aiff"}
 DOC_EXTS = {"docx", "odt", "doc", "rtf"}
 SHT_EXTS = {"xlsx", "ods", "csv", "tsv", "xls"}
-SLD_EXTS = {"pptx", "odp", "key", "ppt"}
+SLD_EXTS = {"pptx", "odp", "ppt"}
 COD_EXTS = {
-    "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "py", "rs", "qml", "sh", "bash", "zsh", "fish",
-    "css", "scss", "html", "htm", "xml", "yaml", "yml", "toml", "conf", "ini", "lua", "c", "cc",
-    "cpp", "h", "hpp", "go", "java", "kt", "kts", "swift", "rb", "php", "sql", "cmake", "nix", "zig",
+    "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "py", "pyw", "ipynb", "rs", "qml", "sh", "bash", "zsh", "fish",
+    "css", "scss", "sass", "html", "htm", "xml", "yaml", "yml", "toml", "conf", "ini", "lua", "c", "cc",
+    "cpp", "cxx", "h", "hpp", "go", "java", "kt", "kts", "swift", "rb", "php", "cs", "dart", "sql", "r", "zig",
+    "hs", "ex", "exs", "erl", "scala", "vue", "svelte", "astro", "jl", "pl", "f90", "nim", "ml", "clj", "sol",
+    "wat", "wasm", "graphql", "gql", "tf", "tex", "cmake", "nix",
 }
 ARC_EXTS = {"zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst", "lz4"}
 APP_EXTS = {"deb", "exe", "appimage", "flatpak", "desktop", "apk", "rpm", "msi", "dmg", "pkg"}
-DES_EXTS = {"fig", "sketch", "psd", "blend", "kra", "xcf", "ai", "indd", "afdesign", "afphoto"}
+DES_EXTS = {"fig", "sketch", "psd", "blend", "kra", "xcf", "indd", "afdesign", "afphoto"}
 ISO_EXTS = {"iso", "img", "qcow2", "vdi", "vmdk"}
 REAL_FS = {
-    "ext4", "ext3", "ext2", "btrfs", "xfs", "zfs", "ntfs", "ntfs3", "fuseblk",
-    "vfat", "exfat", "fat32", "f2fs", "cifs", "smb3", "nfs", "nfs4",
+    "ext4", "ext3", "ext2", "btrfs", "bcachefs", "xfs", "zfs", "jfs", "reiserfs", "nilfs2", "ufs",
+    "ntfs", "ntfs3", "ntfs-3g", "fuseblk", "fuse.ntfs", "fuse.ntfs-3g",
+    "vfat", "exfat", "fuse.exfat", "fat32", "fat", "msdos", "f2fs",
+    "iso9660", "udf", "hfsplus", "hfs", "apfs", "fuse.apfs", "fuse.hfsplus",
+    "cifs", "smb3", "smb", "smbfs", "nfs", "nfs4", "9p", "virtiofs",
     "fuse.sshfs", "fuse.rclone", "fuse.gvfsd-fuse",
+    "fuse.mergerfs", "fuse.gocryptfs", "fuse.cryfs", "fuse.encfs", "fuse.veracrypt",
+    "fuse.davfs", "fuse.curlftpfs", "fuse.mtpfs", "fuse.simple-mtpfs", "fuse.jmtpfs", "fuse.ifuse",
 }
 
 
@@ -74,7 +94,34 @@ def ext_of(name: str) -> str:
 def kind_from_name(name: str, is_dir: bool) -> str:
     if is_dir:
         return "folder"
+    low = name.lower()
     e = ext_of(name).lower()
+    if e in MD_EXTS:
+        return "markdown"
+    if e in ROM_EXTS:
+        return "rom"
+    if e in VEC_EXTS:
+        return "vector"
+    if e in FNT_EXTS:
+        return "font"
+    if e in MDL_EXTS:
+        return "model"
+    if e in EBK_EXTS:
+        return "ebook"
+    if e == "ics":
+        return "calendar"
+    if e == "vcf":
+        return "contact"
+    if e in DB_EXTS:
+        return "database"
+    if e == "log":
+        return "log"
+    if e in KEY_EXTS:
+        return "key"
+    if e in SUB_EXTS:
+        return "subtitle"
+    if low in COD_NAMES or e in COD_EXTS:
+        return "code"
     if e in IMG_EXTS:
         return "image"
     if e in VID_EXTS:
@@ -89,8 +136,6 @@ def kind_from_name(name: str, is_dir: bool) -> str:
         return "sheet"
     if e in SLD_EXTS:
         return "slides"
-    if e in COD_EXTS:
-        return "code"
     if e in ARC_EXTS:
         return "archive"
     if e in APP_EXTS:
@@ -138,7 +183,7 @@ def serialize_item(full_path: str, name: str, lst: os.stat_result, st: os.stat_r
         "ext": "" if is_dir else ext_of(name).upper(),
     }
     if is_dir:
-        c, prev = peek_folder(full_path, show_hidden) if do_peek else (0, [])
+        c, prev = peek_folder(full_path, show_hidden) if do_peek else (-1, [])
         item["childCount"] = c
         item["previews"] = prev
     return item
@@ -217,6 +262,7 @@ def cmd_list(args: argparse.Namespace) -> int:
     except OSError:
         pass
 
+    is_remote = "/gvfs/" in path or "/ii-tools/" in path
     items = []
     try:
         with os.scandir(path) as it:
@@ -234,7 +280,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                 except OSError:
                     st = lst
                 is_dir = stat.S_ISDIR(st.st_mode)
-                items.append(serialize_item(entry.path, name, lst, st, is_dir, is_sym, show_hidden, True))
+                items.append(serialize_item(entry.path, name, lst, st, is_dir, is_sym, show_hidden, not is_remote))
     except OSError as exc:
         return emit({"ok": False, "error": str(exc)}, 1)
 
@@ -294,61 +340,252 @@ def cmd_search(args: argparse.Namespace) -> int:
     return emit({"ok": True, "backend": "python", "items": items})
 
 
+def _unescape_mount(mnt: str) -> str:
+    return mnt.replace("\\040", " ").replace("\\011", "\t")
+
+
+def _fmt_storage_label(size_bytes: int) -> str:
+    if size_bytes >= 1_000_000_000_000:
+        return f"{size_bytes / 1_000_000_000_000:.1f} TB Storage"
+    if size_bytes >= 1_000_000_000:
+        return f"{round(size_bytes / 1_000_000_000)} GB Storage"
+    return f"{max(1, round(size_bytes / 1_000_000))} MB Storage"
+
+
+def _parse_lsblk() -> list[dict]:
+    try:
+        res = subprocess.run(
+            ["lsblk", "-J", "-b", "-o", "NAME,PKNAME,PATH,TYPE,FSTYPE,LABEL,PARTLABEL,PARTTYPE,PARTFLAGS,MOUNTPOINT,SIZE,RM,HOTPLUG,TRAN,MODEL"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if res.returncode != 0:
+            return []
+        data = json.loads(res.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+
+    flat: list[dict] = []
+
+    def walk(nodes: list[dict], parent: dict | None) -> None:
+        for n in nodes or []:
+            kids = n.get("children") or []
+            item = {
+                "name": str(n.get("name") or ""),
+                "pkname": str(n.get("pkname") or (parent["name"] if parent else "")),
+                "path": str(n.get("path") or ""),
+                "type": str(n.get("type") or ""),
+                "fstype": str(n.get("fstype") or ""),
+                "label": str(n.get("label") or ""),
+                "partlabel": str(n.get("partlabel") or ""),
+                "parttype": str(n.get("parttype") or "").lower(),
+                "partflags": str(n.get("partflags") or "").lower(),
+                "mountpoint": str(n.get("mountpoint") or ""),
+                "tran": str(n.get("tran") or (parent["tran"] if parent else "")),
+                "model": str(n.get("model") or (parent["model"] if parent else "")),
+                "size": int(n.get("size") or 0),
+                "rm": bool(n.get("rm")) or (bool(parent["rm"]) if parent else False),
+                "hotplug": bool(n.get("hotplug")) or (bool(parent["hotplug"]) if parent else False),
+                "has_children": len(kids) > 0,
+            }
+            flat.append(item)
+            if kids:
+                walk(kids, item)
+
+    walk(data.get("blockdevices") or [], None)
+    return flat
+
+
+def _is_excluded_mount(m: str) -> bool:
+    if m == "/":
+        return False
+    if m == "/home":
+        return True
+    for prefix in ("/boot", "/snap", "/nix", "/tmp"):
+        if m == prefix or m.startswith(prefix + "/"):
+            return True
+    if m.startswith("/var/"):
+        if m in ("/var/mnt", "/var/media") or m.startswith(("/var/mnt/", "/var/media/")):
+            return False
+        return True
+    return False
+
+
 def cmd_roots(_args: argparse.Namespace) -> int:
+    blks = _parse_lsblk()
+    blk_by_path: dict[str, dict] = {}
+    for b in blks:
+        if b["path"]:
+            blk_by_path[b["path"]] = b
+            try:
+                blk_by_path[os.path.realpath(b["path"])] = b
+            except OSError:
+                pass
     roots = []
     seen: set[str] = set()
+    seen_devs: set[str] = set()
     try:
         with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 parts = line.split()
                 if len(parts) < 3:
                     continue
-                dev, mnt, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
-                if fstype not in REAL_FS:
+                dev, mnt, fstype = parts[0], _unescape_mount(parts[1]), parts[2]
+                fs_low = fstype.lower()
+                if fs_low == "fuse.gvfsd-fuse" or fs_low not in REAL_FS:
                     continue
-                if mnt != "/" and any(mnt.startswith(p) for p in ("/boot", "/snap", "/var/", "/home", "/nix", "/tmp")):
+                if _is_excluded_mount(mnt):
                     continue
                 if mnt in seen:
                     continue
                 seen.add(mnt)
+                is_net_or_fuse = (
+                    fs_low in ("cifs", "smb3", "smb", "smbfs", "nfs", "nfs4", "9p", "virtiofs")
+                    or fs_low.startswith("fuse.")
+                )
+                total = free_b = used = 0
                 try:
                     vfs = os.statvfs(mnt)
                     total = int(vfs.f_blocks * vfs.f_frsize)
                     free_b = int(vfs.f_bavail * vfs.f_frsize)
+                    used = max(0, total - free_b)
                 except OSError:
+                    if not is_net_or_fuse:
+                        continue
+                if total == 0 and not is_net_or_fuse:
                     continue
-                if total == 0:
-                    continue
-                used = max(0, total - free_b)
-                rtype, icon, rem = "disk", "hard_drive_2", False
-                fs_disp = fstype
+                blk = blk_by_path.get(dev)
+                if dev.startswith("/"):
+                    seen_devs.add(dev)
+                    try:
+                        rdev = os.path.realpath(dev)
+                        seen_devs.add(rdev)
+                        if blk is None:
+                            blk = blk_by_path.get(rdev)
+                    except OSError:
+                        pass
+                rem = mnt.startswith(("/run/media/", "/media/", "/var/media/"))
+                if blk and (blk["rm"] or blk["hotplug"] or blk["tran"] in ("usb", "mmc")):
+                    rem = True
+                rtype, icon, ejectable = "disk", "hard_drive_2", rem
+                fs_disp = blk["fstype"] if (fstype == "fuseblk" and blk and blk["fstype"]) else fstype
                 open_mnt = mnt
-                if fstype in ("cifs", "smb3", "nfs", "nfs4", "fuse.sshfs"):
-                    rtype, icon = "network", "lan"
-                    if fstype == "fuse.sshfs":
+                if fs_low in ("cifs", "smb3", "smb", "smbfs", "nfs", "nfs4", "fuse.sshfs", "fuse.davfs", "fuse.curlftpfs"):
+                    rtype, icon, ejectable = "network", "lan", True
+                    if fs_low == "fuse.sshfs":
                         fs_disp = "SFTP"
                         android_root = os.path.join(mnt, "storage/emulated/0")
                         has_android = os.path.isdir(android_root)
                         if has_android:
                             open_mnt = android_root
                         if dev == "ii-tools" or "/ii-tools/" in mnt or has_android:
-                            rtype, icon, rem = "phone", "smartphone", True
+                            rtype, icon, rem, ejectable = "phone", "smartphone", True, True
                             if used == 0 and total == 1073741824000:
                                 total = used = free_b = 0
-                elif fstype == "fuse.rclone":
-                    rtype, icon = "cloud", "cloud"
-                elif mnt.startswith(("/run/media/", "/media/")):
-                    rtype, icon, rem = "external", "usb", True
+                elif fs_low == "fuse.rclone":
+                    rtype, icon, ejectable = "cloud", "cloud", True
+                elif fs_low in ("fuse.mtpfs", "fuse.simple-mtpfs", "fuse.jmtpfs", "fuse.ifuse"):
+                    rtype, icon, rem, ejectable = "phone", "smartphone", True, True
+                elif rem:
+                    rtype, icon, ejectable = "external", "usb", True
                 elif mnt != "/":
                     icon = "hard_drive"
-                label = "System" if mnt == "/" else os.path.basename(mnt)
+                if mnt == "/":
+                    label = "System"
+                elif blk and blk["label"]:
+                    label = blk["label"]
+                else:
+                    label = os.path.basename(mnt)
+                model = blk["model"] if (blk and blk["model"]) else dev
                 roots.append({
-                    "id": mnt, "type": rtype, "label": label, "model": dev, "icon": icon,
-                    "total": total, "used": used, "free": free_b, "fs": fs_disp, "mount": open_mnt, "removable": rem,
+                    "id": mnt, "type": rtype, "label": label, "model": model, "device": dev, "icon": icon,
+                    "total": total, "used": used, "free": free_b, "fs": fs_disp, "mount": open_mnt,
+                    "uri": "", "mounted": True, "removable": rem, "ejectable": ejectable,
                 })
     except OSError:
         pass
 
+    hidden_parttypes = {
+        "0x27", "0x12", "0x17", "0x1b", "0x1c", "0x1e", "0xef",
+        "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+        "e3c9e316-0b5c-4db8-817d-f92df00215ae",
+        "de94bba4-06d1-4d40-a16a-bfd50179d6ac",
+        "21686148-6449-6e6f-744e-656564454649",
+    }
+    for b in blks:
+        if not b["path"] or b["path"] in seen_devs:
+            continue
+        if b["type"] not in ("part", "crypt", "lvm", "md") and not (b["type"] == "disk" and not b["has_children"]):
+            continue
+        if b["fstype"].lower() not in REAL_FS:
+            continue
+        if b["name"].startswith(("zram", "loop")) or b["mountpoint"]:
+            continue
+        if b["size"] < 32 * 1024 * 1024 or b["parttype"] in hidden_parttypes:
+            continue
+        pl_low = b["partlabel"].lower()
+        if any(k in pl_low for k in ("efi", "microsoft reserved", "recovery")):
+            continue
+        rem = b["rm"] or b["hotplug"] or b["tran"] in ("usb", "mmc")
+        rtype = "external" if rem else "disk"
+        icon = "usb" if rem else "hard_drive"
+        if b["label"]:
+            label = b["label"]
+        elif b["partlabel"] and pl_low != "basic data partition":
+            label = b["partlabel"]
+        else:
+            label = _fmt_storage_label(b["size"])
+        roots.append({
+            "id": "dev:" + b["path"], "type": rtype, "label": label,
+            "model": b["model"] or b["path"], "device": b["path"], "icon": icon,
+            "total": b["size"], "used": 0, "free": 0, "fs": b["fstype"], "mount": "",
+            "uri": "", "mounted": False, "removable": rem, "ejectable": False,
+        })
+
+    # Parse `gio mount -li` to get friendly names for mounted GVFS volumes and discover unmounted MTP/PTP/AFC devices.
+    gio_vols: list[dict[str, Any]] = []
+    uri_to_label: dict[str, str] = {}
+    try:
+        res = subprocess.run(["gio", "mount", "-li"], capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and res.stdout:
+            in_vol = False
+            cur: dict[str, Any] = {}
+            def _flush_vol() -> None:
+                if not in_vol or not cur.get("uri"):
+                    return
+                norm = cur["uri"].rstrip("/")
+                if cur.get("label"):
+                    uri_to_label[norm] = cur["label"]
+                if cur.get("scheme") in ("mtp", "gphoto2", "afc"):
+                    gio_vols.append(dict(cur))
+            for raw_line in res.stdout.splitlines():
+                trimmed = raw_line.strip()
+                if not trimmed:
+                    continue
+                if trimmed.startswith("Drive("):
+                    _flush_vol()
+                    in_vol = False
+                    cur = {}
+                elif trimmed.startswith("Volume("):
+                    _flush_vol()
+                    in_vol = True
+                    cur = {"label": "", "uri": "", "scheme": "", "mounted": False, "can_mount": False}
+                    idx = trimmed.find("): ")
+                    if idx >= 0:
+                        cur["label"] = trimmed[idx + 3:]
+                elif in_vol and trimmed.startswith("Mount("):
+                    cur["mounted"] = True
+                elif in_vol and trimmed.startswith("activation_root="):
+                    u = trimmed[len("activation_root="):]
+                    cur["uri"] = u
+                    if "://" in u:
+                        cur["scheme"] = u.split("://", 1)[0]
+                elif in_vol and trimmed == "can_mount=1":
+                    cur["can_mount"] = True
+            _flush_vol()
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    seen_gvfs_uris: set[str] = set()
     gvfs_dir = f"/run/user/{os.getuid()}/gvfs"
     if os.path.isdir(gvfs_dir):
         try:
@@ -368,8 +605,22 @@ def cmd_roots(_args: argparse.Namespace) -> int:
                 except OSError:
                     pass
                 rtype, icon, fs_label, rem = "network", "lan", "GVFS", False
+                uri = ""
+                label = nm
+                if ":" in nm:
+                    scheme, rest = nm.split(":", 1)
+                    params = dict(p.split("=", 1) for p in rest.split(",") if "=" in p)
+                    if scheme in ("mtp", "gphoto2", "afc") and params.get("host"):
+                        uri = f"{scheme}://{params['host']}/"
+                        norm = uri.rstrip("/")
+                        seen_gvfs_uris.add(norm)
+                        label = uri_to_label.get(norm) or params["host"].replace("_", " ")
                 if nm.startswith("mtp:"):
                     rtype, icon, fs_label, rem = "phone", "smartphone", "MTP", True
+                elif nm.startswith("afc:"):
+                    rtype, icon, fs_label, rem = "phone", "smartphone", "AFC", True
+                elif nm.startswith("gphoto2:"):
+                    rtype, icon, fs_label, rem = "external", "photo_camera", "PTP", True
                 elif nm.startswith("google-drive:"):
                     rtype, icon, fs_label = "cloud", "cloud", "Cloud"
                 elif nm.startswith("smb-share:"):
@@ -377,12 +628,164 @@ def cmd_roots(_args: argparse.Namespace) -> int:
                 elif nm.startswith("sftp:"):
                     fs_label = "SFTP"
                 roots.append({
-                    "id": mnt, "type": rtype, "label": nm, "model": nm, "icon": icon,
-                    "total": total, "used": used, "free": free_b, "fs": fs_label, "mount": mnt, "removable": rem,
+                    "id": mnt, "type": rtype, "label": label, "model": nm, "device": nm, "icon": icon,
+                    "total": total, "used": used, "free": free_b, "fs": fs_label, "mount": mnt,
+                    "uri": uri, "mounted": True, "removable": rem, "ejectable": True,
                 })
         except OSError:
             pass
+
+    for v in gio_vols:
+        norm = v["uri"].rstrip("/")
+        if not norm or norm in seen_gvfs_uris:
+            continue
+        if not v["can_mount"] and not v["mounted"]:
+            continue
+        scheme = v["scheme"]
+        rtype = "external" if scheme == "gphoto2" else "phone"
+        icon = "photo_camera" if scheme == "gphoto2" else "smartphone"
+        fs_label = "MTP" if scheme == "mtp" else ("AFC" if scheme == "afc" else "PTP")
+        lbl = v["label"] or norm
+        roots.append({
+            "id": v["uri"], "type": rtype, "label": lbl, "model": lbl, "device": v["uri"], "icon": icon,
+            "total": 0, "used": 0, "free": 0, "fs": fs_label, "mount": "",
+            "uri": v["uri"], "mounted": False, "removable": True, "ejectable": False,
+        })
     return emit({"ok": True, "backend": "python", "roots": roots})
+
+
+def _find_mountpoint_for_device(device: str) -> str:
+    if not device:
+        return ""
+    try:
+        real_dev = os.path.realpath(device)
+    except OSError:
+        real_dev = device
+    try:
+        with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                src, mnt = parts[0], _unescape_mount(parts[1])
+                if src == device or src == real_dev:
+                    return mnt
+                if src.startswith("/"):
+                    try:
+                        if os.path.realpath(src) == real_dev:
+                            return mnt
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    for cmd in (["findmnt", "-n", "-o", "TARGET", "-S", real_dev], ["lsblk", "-dn", "-o", "MOUNTPOINT", real_dev]):
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip().splitlines()[0]
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return ""
+
+
+def _find_gvfs_mountpoint_for_uri(uri: str) -> str:
+    target = uri.rstrip("/")
+    if not target:
+        return ""
+    gvfs_dir = f"/run/user/{os.getuid()}/gvfs"
+    if not os.path.isdir(gvfs_dir):
+        return ""
+    try:
+        for nm in os.listdir(gvfs_dir):
+            if nm.startswith(".") or ":" not in nm:
+                continue
+            scheme, rest = nm.split(":", 1)
+            params = dict(p.split("=", 1) for p in rest.split(",") if "=" in p)
+            if scheme in ("mtp", "gphoto2", "afc") and params.get("host"):
+                cand = f"{scheme}://{params['host']}".rstrip("/")
+                if cand == target:
+                    return os.path.join(gvfs_dir, nm)
+    except OSError:
+        pass
+    return ""
+
+
+def cmd_mount_device(args: argparse.Namespace) -> int:
+    device = (args.device or "").strip()
+    if not device:
+        return emit({"ok": False, "error": "No device specified"}, 1)
+
+    if "://" in device:
+        existing_gvfs = _find_gvfs_mountpoint_for_uri(device)
+        if existing_gvfs:
+            return emit({"ok": True, "backend": "python", "mount": existing_gvfs, "alreadyMounted": True})
+        try:
+            res = subprocess.run(["gio", "mount", device], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return emit({"ok": False, "error": str(exc)}, 1)
+        mnt = _find_gvfs_mountpoint_for_uri(device)
+        for _ in range(15):
+            if mnt:
+                break
+            time.sleep(0.1)
+            mnt = _find_gvfs_mountpoint_for_uri(device)
+        if mnt:
+            return emit({"ok": True, "backend": "python", "mount": mnt})
+        err_txt = " ".join((res.stderr or "").strip().splitlines())
+        return emit({"ok": False, "error": err_txt or f"Failed to mount {device}"}, 1)
+
+    existing = _find_mountpoint_for_device(device)
+    if existing:
+        return emit({"ok": True, "backend": "python", "mount": existing, "alreadyMounted": True})
+
+    errors: list[str] = []
+
+    def try_cmd(cmd: list[str], wait_s: float = 0.12) -> tuple[str, int, str]:
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except FileNotFoundError:
+            return "", 127, ""
+        except subprocess.SubprocessError as exc:
+            return "", 1, str(exc)
+        mnt = _find_mountpoint_for_device(device)
+        if not mnt and res.returncode == 0:
+            time.sleep(wait_s)
+            mnt = _find_mountpoint_for_device(device)
+        err_txt = " ".join((res.stderr or "").strip().splitlines())
+        return mnt, res.returncode, err_txt
+
+    mnt, rc, err = try_cmd(["udisksctl", "mount", "-b", device], 0.10)
+    if mnt:
+        return emit({"ok": True, "backend": "python", "mount": mnt})
+    if rc != 127 and err:
+        errors.append(err)
+
+    mnt, rc, err = try_cmd(["gio", "mount", "-d", device], 0.15)
+    if mnt:
+        return emit({"ok": True, "backend": "python", "mount": mnt})
+    if rc != 127 and err:
+        errors.append(err)
+
+    try:
+        real_dev = os.path.realpath(device)
+    except OSError:
+        real_dev = device
+    if real_dev.startswith("/dev/"):
+        dev_base = os.path.basename(real_dev)
+        if dev_base and all(c.isalnum() or c in "_-" for c in dev_base):
+            mnt, rc, err = try_cmd([
+                "gdbus", "call", "--system",
+                "--dest", "org.freedesktop.UDisks2",
+                "--object-path", f"/org/freedesktop/UDisks2/block_devices/{dev_base}",
+                "--method", "org.freedesktop.UDisks2.Filesystem.Mount",
+                "{}",
+            ], 0.10)
+            if mnt:
+                return emit({"ok": True, "backend": "python", "mount": mnt})
+            if rc != 127 and err:
+                errors.append(err)
+
+    return emit({"ok": False, "error": errors[0] if errors else f"Failed to mount {device}"}, 1)
 
 
 def trash_base() -> Path:
@@ -677,6 +1080,18 @@ def cmd_meta(args: argparse.Namespace) -> int:
         owner = pwd.getpwuid(st.st_uid).pw_name
     except KeyError:
         owner = str(st.st_uid)
+    try:
+        import grp as _grp
+        group = _grp.getgrgid(st.st_gid).gr_name
+    except Exception:
+        group = str(st.st_gid)
+    is_sym = stat.S_ISLNK(lst.st_mode)
+    sym_target = os.readlink(path) if is_sym else ""
+    sym_resolved = os.path.realpath(path) if is_sym and os.path.exists(path) else ""
+    perms = stat.S_IMODE(st.st_mode)
+    mode_str = stat.filemode(st.st_mode)[1:10]
+    is_exec = (not is_dir) and bool(st.st_mode & 0o111)
+    can_chmod = (st.st_uid == os.getuid() or os.getuid() == 0)
     meta: dict[str, str] = {}
     if kind == "image":
         dims = read_image_dimensions(path)
@@ -724,8 +1139,17 @@ def cmd_meta(args: argparse.Namespace) -> int:
         "path": path,
         "size": int(st.st_size),
         "mtime": int(st.st_mtime * 1000),
-        "mode": f"{stat.S_IMODE(st.st_mode):04o}",
+        "mode": f"{perms:04o}",
+        "modeStr": mode_str,
+        "modeBits": int(perms),
         "owner": owner,
+        "group": group,
+        "isExecutable": is_exec,
+        "canChmod": can_chmod,
+        "isSymlink": is_sym,
+        "symlinkTarget": sym_target,
+        "symlinkResolved": sym_resolved,
+        "symlinkBroken": bool(is_sym and not os.path.exists(path)),
         "meta": meta,
     })
 
@@ -1006,6 +1430,156 @@ def cmd_extract(args: argparse.Namespace) -> int:
         ["tar", "-xf", path, "-C", stage],
     ], "Unsupported archive format")
 
+def cmd_chmod(args: argparse.Namespace) -> int:
+    path = expand_path(args.path)
+    try:
+        val = int(args.mode, 8)
+        os.chmod(path, val)
+        st = os.stat(path)
+        perms = stat.S_IMODE(st.st_mode)
+        return emit({
+            "ok": True,
+            "backend": "python",
+            "mode": f"{perms:04o}",
+            "modeStr": stat.filemode(st.st_mode)[1:10],
+            "modeBits": int(perms),
+            "isExecutable": (not stat.S_ISDIR(st.st_mode)) and bool(st.st_mode & 0o111),
+        })
+    except (OSError, ValueError) as exc:
+        return emit({"ok": False, "error": str(exc)}, 1)
+
+
+def cmd_checksum(args: argparse.Namespace) -> int:
+    import hashlib
+    path = expand_path(args.path)
+    if not os.path.isfile(path):
+        return emit({"ok": False, "error": "Not a readable file"}, 1)
+    h256 = hashlib.sha256()
+    hmd5 = hashlib.md5()
+    try:
+        with open(path, "rb") as f:
+            while True:
+                buf = f.read(256 * 1024)
+                if not buf:
+                    break
+                h256.update(buf)
+                hmd5.update(buf)
+        return emit({"ok": True, "backend": "python", "path": path, "sha256": h256.hexdigest(), "md5": hmd5.hexdigest()})
+    except OSError as exc:
+        return emit({"ok": False, "error": str(exc)}, 1)
+
+
+def cmd_archive_list(args: argparse.Namespace) -> int:
+    path = expand_path(args.path)
+    lower = path.lower()
+    entries: list[str] = []
+    try:
+        if lower.endswith((".zip", ".jar", ".apk", ".cbz")):
+            import zipfile
+            with zipfile.ZipFile(path, "r") as zf:
+                entries = zf.namelist()
+        elif lower.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
+            import tarfile
+            with tarfile.open(path, "r:*") as tf:
+                entries = [m.name + ("/" if m.isdir() else "") for m in tf.getmembers()]
+        else:
+            r = subprocess.run(["7z", "l", "-slt", path], capture_output=True, text=True, timeout=15)
+            if r.returncode == 0:
+                in_list = False
+                for line in r.stdout.splitlines():
+                    if line.strip() == "----------":
+                        in_list = True
+                        continue
+                    if in_list and line.startswith("Path = "):
+                        entries.append(line[7:])
+    except Exception as exc:
+        return emit({"ok": False, "error": str(exc)}, 1)
+    return emit({
+        "ok": True,
+        "backend": "python",
+        "path": path,
+        "totalCount": len(entries),
+        "entries": [{"name": e, "isDir": e.endswith("/")} for e in entries[:500]],
+    })
+
+
+def cmd_complete(args: argparse.Namespace) -> int:
+    prefix = expand_path(args.prefix or "") or (str(Path.home()) + "/")
+    if prefix.endswith("/"):
+        d, stem = prefix, ""
+    else:
+        d, stem = os.path.dirname(prefix) or "/", os.path.basename(prefix)
+    low = stem.lower()
+    show_hidden = stem.startswith(".")
+    matches = []
+    try:
+        with os.scandir(d) as it:
+            for ent in it:
+                if not ent.is_dir(follow_symlinks=True):
+                    continue
+                if not show_hidden and ent.name.startswith("."):
+                    continue
+                if low and not ent.name.lower().startswith(low):
+                    continue
+                matches.append(ent.path.rstrip("/") + "/")
+    except OSError:
+        pass
+    matches.sort()
+    return emit({"ok": True, "backend": "python", "items": matches[:16]})
+
+
+def cmd_batch_rename(args: argparse.Namespace) -> int:
+    flat = json.loads(args.pairs_json or "[]")
+    if len(flat) < 2 or len(flat) % 2 != 0:
+        return emit({"ok": False, "error": "Invalid rename pairs"}, 1)
+    tag = f"{os.getpid()}-{int(time.time())}"
+    staged = []
+    errs = []
+    for i in range(0, len(flat), 2):
+        s, d = expand_path(flat[i]), expand_path(flat[i + 1])
+        if s == d:
+            continue
+        tmp = os.path.join(os.path.dirname(s), f".fm-br-{tag}-{i // 2}")
+        try:
+            os.rename(s, tmp)
+            staged.append((s, d, tmp))
+        except OSError as exc:
+            errs.append(f"{os.path.basename(s)}: {exc}")
+    done = []
+    for s, d, tmp in staged:
+        try:
+            os.rename(tmp, d)
+            done.append({"from": s, "to": d})
+        except OSError as exc:
+            errs.append(f"{os.path.basename(d)}: {exc}")
+            try:
+                os.rename(tmp, s)
+            except OSError:
+                pass
+    return emit({"ok": bool(done or not errs), "backend": "python", "count": len(done), "renamed": done, "errors": errs}, 0 if (done or not errs) else 1)
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    import select
+    path = expand_path(args.path)
+    last_sig = None
+    while True:
+        r, _, _ = select.select([sys.stdin], [], [], 1.0)
+        if r:
+            line = sys.stdin.readline()
+            if not line or "stop" in line or "quit" in line:
+                return 0
+        try:
+            st = os.stat(path)
+            sig = (st.st_mtime_ns, len(os.listdir(path)))
+        except OSError:
+            sig = None
+        if last_sig is not None and sig != last_sig:
+            sys.stdout.write(json.dumps({"event": "changed", "path": path}) + "\n")
+            sys.stdout.flush()
+        last_sig = sig
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(add_help=False)
     sub = ap.add_subparsers(dest="cmd")
@@ -1046,12 +1620,34 @@ def main() -> int:
     p_rn.add_argument("--path", default="")
     p_rn.add_argument("--name", default="")
 
+    p_br = sub.add_parser("batch-rename")
+    p_br.add_argument("--pairs-json", default="[]")
+
     p_mt = sub.add_parser("meta")
     p_mt.add_argument("--path", default="")
+
+    p_cm = sub.add_parser("chmod")
+    p_cm.add_argument("--path", default="")
+    p_cm.add_argument("--mode", default="")
+
+    p_cs = sub.add_parser("checksum")
+    p_cs.add_argument("--path", default="")
+
+    p_al = sub.add_parser("archive-list")
+    p_al.add_argument("--path", default="")
+
+    p_co = sub.add_parser("complete")
+    p_co.add_argument("--prefix", default="")
+
+    p_wa = sub.add_parser("watch")
+    p_wa.add_argument("--path", default=str(Path.home()))
 
     p_du = sub.add_parser("du")
     p_du.add_argument("--path", default=str(Path.home()))
     p_du.add_argument("--limit", default="6")
+
+    p_md = sub.add_parser("mount-device")
+    p_md.add_argument("--device", default="")
 
     p_ej = sub.add_parser("eject")
     p_ej.add_argument("--mount", default="")
@@ -1074,7 +1670,7 @@ def main() -> int:
 
     args, _unknown = ap.parse_known_args()
     handlers = {
-        "ping": lambda _a: emit({"ok": True, "backend": "python", "version": 1}),
+        "ping": lambda _a: emit({"ok": True, "backend": "python", "version": 2}),
         "list": cmd_list,
         "search": cmd_search,
         "roots": cmd_roots,
@@ -1087,8 +1683,15 @@ def main() -> int:
         "mkdir": cmd_mkdir,
         "touch": cmd_touch,
         "rename": cmd_rename,
+        "batch-rename": cmd_batch_rename,
         "meta": cmd_meta,
+        "chmod": cmd_chmod,
+        "checksum": cmd_checksum,
+        "archive-list": cmd_archive_list,
+        "complete": cmd_complete,
+        "watch": cmd_watch,
         "du": cmd_du,
+        "mount-device": cmd_mount_device,
         "eject": cmd_eject,
         "compress": cmd_compress,
         "extract": cmd_extract,

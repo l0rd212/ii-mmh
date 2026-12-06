@@ -27,21 +27,26 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <dirent.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <grp.h>
 #include <iomanip>
 #include <mutex>
+#include <poll.h>
 #include <thread>
 #include <iostream>
 #include <pwd.h>
 #include <sstream>
 #include <string>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
@@ -127,37 +132,66 @@ static std::string ext_of(const std::string &name) {
 
 static std::string kind_from_name(const std::string &name, bool is_dir) {
     if (is_dir) return "folder";
+    std::string low = to_lower(name);
     std::string e = to_lower(ext_of(name));
+
+    static const std::unordered_set<std::string> md_ext  = {"md","mdx"};
+    static const std::unordered_set<std::string> rom_ext = {"nsp","xci","rvz","gcm","chd","cso","gba","gb","gbc","sfc","smc","z64","nds"};
+    static const std::unordered_set<std::string> vec_ext = {"svg","eps","ai"};
+    static const std::unordered_set<std::string> fnt_ext = {"ttf","otf","woff","woff2"};
+    static const std::unordered_set<std::string> mdl_ext = {"obj","glb","gltf","fbx","stl","dae","3ds","3mf"};
+    static const std::unordered_set<std::string> ebk_ext = {"epub","mobi","azw3","cbz","cbr"};
+    static const std::unordered_set<std::string> db_ext  = {"db","sqlite","sqlite3","sqlitedb","mdb"};
+    static const std::unordered_set<std::string> key_ext = {"pem","key","pub","crt","cer","p12","gpg","asc"};
+    static const std::unordered_set<std::string> sub_ext = {"srt","vtt","ass","ssa","sub"};
+    static const std::unordered_set<std::string> cod_names = {
+        "dockerfile","docker-compose.yml","makefile","cmakelists.txt",
+        "package.json","build.gradle.kts",".gitignore","nginx.conf","tailwind.config.js"
+    };
     static const std::unordered_set<std::string> img = {
-        "jpg","jpeg","png","webp","gif","bmp","heic","heif","avif","svg","raw","cr3","nef","arw","dng","tiff","tif","ico"
+        "jpg","jpeg","png","webp","gif","bmp","heic","heif","avif","raw","cr3","nef","arw","dng","tiff","tif","ico"
     };
     static const std::unordered_set<std::string> vid = {"mp4","mov","mkv","webm","avi","m4v","flv","wmv","ogv","3gp"};
     static const std::unordered_set<std::string> aud = {"mp3","flac","wav","ogg","m4a","opus","aac","wma","aiff"};
     static const std::unordered_set<std::string> doc = {"docx","odt","doc","rtf"};
     static const std::unordered_set<std::string> sht = {"xlsx","ods","csv","tsv","xls"};
-    static const std::unordered_set<std::string> sld = {"pptx","odp","key","ppt"};
+    static const std::unordered_set<std::string> sld = {"pptx","odp","ppt"};
     static const std::unordered_set<std::string> cod = {
-        "ts","tsx","js","jsx","mjs","cjs","json","py","rs","qml","sh","bash","zsh","fish",
-        "css","scss","html","htm","xml","yaml","yml","toml","conf","ini","lua","c","cc","cpp","h","hpp",
-        "go","java","kt","kts","swift","rb","php","sql","cmake","nix","zig"
+        "ts","tsx","js","jsx","mjs","cjs","json","py","pyw","ipynb","rs","qml","sh","bash","zsh","fish",
+        "css","scss","sass","html","htm","xml","yaml","yml","toml","conf","ini","lua","c","cc","cpp","cxx","h","hpp",
+        "go","java","kt","kts","swift","rb","php","cs","dart","sql","r","zig","hs","ex","exs","erl","scala",
+        "vue","svelte","astro","jl","pl","f90","nim","ml","clj","sol","wat","wasm","graphql","gql","tf","tex",
+        "cmake","nix"
     };
     static const std::unordered_set<std::string> arc = {"zip","tar","gz","tgz","bz2","xz","7z","rar","zst","lz4"};
     static const std::unordered_set<std::string> app = {"deb","exe","appimage","flatpak","desktop","apk","rpm","msi","dmg","pkg"};
-    static const std::unordered_set<std::string> des = {"fig","sketch","psd","blend","kra","xcf","ai","indd","afdesign","afphoto"};
+    static const std::unordered_set<std::string> des = {"fig","sketch","psd","blend","kra","xcf","indd","afdesign","afphoto"};
     static const std::unordered_set<std::string> iso = {"iso","img","qcow2","vdi","vmdk"};
 
-    if (img.count(e)) return "image";
-    if (vid.count(e)) return "video";
-    if (aud.count(e)) return "audio";
-    if (e == "pdf")   return "pdf";
-    if (doc.count(e)) return "doc";
-    if (sht.count(e)) return "sheet";
-    if (sld.count(e)) return "slides";
-    if (cod.count(e)) return "code";
-    if (arc.count(e)) return "archive";
-    if (app.count(e)) return "app";
-    if (des.count(e)) return "design";
-    if (iso.count(e)) return "iso";
+    if (md_ext.count(e))  return "markdown";
+    if (rom_ext.count(e)) return "rom";
+    if (vec_ext.count(e)) return "vector";
+    if (fnt_ext.count(e)) return "font";
+    if (mdl_ext.count(e)) return "model";
+    if (ebk_ext.count(e)) return "ebook";
+    if (e == "ics")       return "calendar";
+    if (e == "vcf")       return "contact";
+    if (db_ext.count(e))  return "database";
+    if (e == "log")       return "log";
+    if (key_ext.count(e)) return "key";
+    if (sub_ext.count(e)) return "subtitle";
+    if (cod_names.count(low) || cod.count(e)) return "code";
+    if (img.count(e))     return "image";
+    if (vid.count(e))     return "video";
+    if (aud.count(e))     return "audio";
+    if (e == "pdf")       return "pdf";
+    if (doc.count(e))     return "doc";
+    if (sht.count(e))     return "sheet";
+    if (sld.count(e))     return "slides";
+    if (arc.count(e))     return "archive";
+    if (app.count(e))     return "app";
+    if (des.count(e))     return "design";
+    if (iso.count(e))     return "iso";
     return "text";
 }
 
@@ -341,7 +375,7 @@ static void append_item_json(std::string &out, const std::string &full_path, con
     std::string kind = kind_from_name(name, is_dir);
     std::string ext = is_dir ? "" : ext_of(name);
     for (char &c : ext) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    int child_count = 0;
+    int child_count = do_peek ? 0 : -1;
     std::vector<std::string> previews;
     if (is_dir && do_peek) peek_folder(full_path, show_hidden, child_count, previews);
 
@@ -470,6 +504,10 @@ static int cmd_list(const std::string &raw_path, bool show_hidden) {
         free_b  = static_cast<unsigned long long>(vfs.f_bavail) * vfs.f_frsize;
     }
 
+    // Skip per-subfolder opendir/readdir peeks on GVFS/MTP/SFTP FUSE mounts:
+    // each subfolder peek is a synchronous USB/network roundtrip (turns 15ms into 15+ seconds).
+    const bool is_remote = (path.find("/gvfs/") != std::string::npos || path.find("/ii-tools/") != std::string::npos);
+
     std::vector<std::string> entries;
     entries.reserve(128);
     struct dirent *ent;
@@ -484,7 +522,7 @@ static int cmd_list(const std::string &raw_path, bool show_hidden) {
         bool is_sym = S_ISLNK(lst.st_mode);
         bool stat_ok = is_sym ? (stat(full.c_str(), &st) == 0) : (st = lst, true);
         bool is_dir = stat_ok && S_ISDIR(st.st_mode);
-        entries.push_back(serialize_item(full, name, lst, stat_ok ? st : lst, is_dir, is_sym, show_hidden, true));
+        entries.push_back(serialize_item(full, name, lst, stat_ok ? st : lst, is_dir, is_sym, show_hidden, !is_remote));
     }
     closedir(d);
 
@@ -504,47 +542,169 @@ static int cmd_list(const std::string &raw_path, bool show_hidden) {
     return 0;
 }
 
+static inline bool icontains_cstr(const char *hay, const char *needle_lower, size_t nlen) {
+    if (nlen == 0) return true;
+    const unsigned char first = static_cast<unsigned char>(needle_lower[0]);
+    for (const char *p = hay; *p != '\0'; ++p) {
+        unsigned char c = static_cast<unsigned char>(*p);
+        if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c + 32);
+        if (c != first) continue;
+        size_t i = 1;
+        for (; i < nlen; ++i) {
+            unsigned char hc = static_cast<unsigned char>(p[i]);
+            if (hc == '\0') return false;
+            if (hc >= 'A' && hc <= 'Z') hc = static_cast<unsigned char>(hc + 32);
+            if (hc != static_cast<unsigned char>(needle_lower[i])) break;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static inline bool should_skip_search_dir(const char *nm, bool is_root_slash) {
+    if (is_root_slash) {
+        if (std::strcmp(nm, "proc") == 0 || std::strcmp(nm, "sys") == 0 ||
+            std::strcmp(nm, "dev") == 0 || std::strcmp(nm, "run") == 0)
+            return true;
+    }
+    return std::strcmp(nm, ".git") == 0 ||
+           std::strcmp(nm, "node_modules") == 0 ||
+           std::strcmp(nm, "__pycache__") == 0 ||
+           std::strcmp(nm, ".cache") == 0 ||
+           std::strcmp(nm, ".cargo") == 0 ||
+           std::strcmp(nm, ".rustup") == 0 ||
+           std::strcmp(nm, ".npm") == 0 ||
+           std::strcmp(nm, ".venv") == 0 ||
+           std::strcmp(nm, "venv") == 0 ||
+           std::strcmp(nm, "target") == 0;
+}
+
 static int cmd_search(const std::string &raw_root, const std::string &query, bool show_hidden, int limit) {
     std::string root = expand_path(raw_root);
     std::string q = to_lower(query);
-    if (q.empty()) {
+    if (q.empty() || limit <= 0) {
         std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"items\":[]}\n";
         return 0;
     }
+    const char *qptr = q.c_str();
+    const size_t qlen = q.size();
     auto t0 = std::chrono::steady_clock::now();
-    std::vector<std::string> items;
-    std::vector<std::string> stack = {root};
-    int visited = 0;
 
-    while (!stack.empty() && static_cast<int>(items.size()) < limit) {
-        if (++visited % 256 == 0) {
-            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            if (ms > 4500) break;
-        }
-        std::string cur = std::move(stack.back());
-        stack.pop_back();
-        DIR *d = opendir(cur.c_str());
-        if (!d) continue;
-        struct dirent *ent;
-        while ((ent = readdir(d)) != nullptr) {
-            const char *nm = ent->d_name;
-            if (nm[0] == '.' && (nm[1] == '\0' || (nm[1] == '.' && nm[2] == '\0'))) continue;
-            if (!show_hidden && nm[0] == '.') continue;
-            std::string name(nm);
-            if (name == ".git" || name == "node_modules" || name == "__pycache__") continue;
-            std::string full = (cur == "/" ? "" : cur) + "/" + name;
-            struct stat lst {};
-            if (lstat(full.c_str(), &lst) != 0) continue;
-            bool is_sym = S_ISLNK(lst.st_mode);
-            bool is_dir = S_ISDIR(lst.st_mode);
-            if (to_lower(name).find(q) != std::string::npos) {
-                items.push_back(serialize_item(full, name, lst, lst, is_dir, is_sym, show_hidden, false));
-                if (static_cast<int>(items.size()) >= limit) break;
+    std::deque<std::string> queue;
+    queue.push_back(root);
+    std::mutex q_mtx;
+    std::condition_variable q_cv;
+    int active_workers = 0;
+
+    std::mutex res_mtx;
+    std::vector<std::string> items;
+    items.reserve(static_cast<size_t>(std::min(limit, 256)));
+    std::atomic<int> found_count{0};
+    std::atomic<int> dirs_visited{0};
+    std::atomic<bool> stop{false};
+
+    unsigned int hw = std::thread::hardware_concurrency();
+    int num_threads = static_cast<int>(std::min(8u, std::max(2u, hw > 0 ? hw : 4u)));
+
+    auto worker = [&]() {
+        std::vector<std::string> local_dirs;
+        local_dirs.reserve(32);
+        while (!stop.load(std::memory_order_relaxed)) {
+            std::string cur;
+            {
+                std::unique_lock<std::mutex> lk(q_mtx);
+                q_cv.wait(lk, [&]() {
+                    return stop.load(std::memory_order_relaxed) || !queue.empty() || active_workers == 0;
+                });
+                if (stop.load(std::memory_order_relaxed)) break;
+                if (queue.empty()) {
+                    if (active_workers == 0) break;
+                    continue;
+                }
+                cur = std::move(queue.front());
+                queue.pop_front();
+                ++active_workers;
             }
-            if (is_dir && !is_sym) stack.push_back(std::move(full));
+
+            if ((dirs_visited.fetch_add(1, std::memory_order_relaxed) & 255) == 0) {
+                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t0).count();
+                if (ms > 3500) {
+                    stop.store(true, std::memory_order_relaxed);
+                    q_cv.notify_all();
+                }
+            }
+
+            if (!stop.load(std::memory_order_relaxed)) {
+                DIR *d = opendir(cur.c_str());
+                if (d) {
+                    const bool is_root_slash = (cur == "/");
+                    const std::string prefix = is_root_slash ? "/" : (cur + "/");
+                    local_dirs.clear();
+                    struct dirent *ent;
+                    while (!stop.load(std::memory_order_relaxed) && (ent = readdir(d)) != nullptr) {
+                        const char *nm = ent->d_name;
+                        if (nm[0] == '.' && (nm[1] == '\0' || (nm[1] == '.' && nm[2] == '\0'))) continue;
+                        if (!show_hidden && nm[0] == '.') continue;
+
+                        const bool matched = icontains_cstr(nm, qptr, qlen);
+                        unsigned char dt = ent->d_type;
+                        bool is_dir = (dt == DT_DIR);
+                        bool is_sym = (dt == DT_LNK);
+                        bool need_stat = matched || (dt == DT_UNKNOWN);
+
+                        if (!need_stat) {
+                            if (is_dir && !should_skip_search_dir(nm, is_root_slash))
+                                local_dirs.push_back(prefix + nm);
+                            continue;
+                        }
+
+                        std::string full = prefix + nm;
+                        struct stat lst {};
+                        if (lstat(full.c_str(), &lst) != 0) continue;
+                        is_sym = S_ISLNK(lst.st_mode);
+                        is_dir = S_ISDIR(lst.st_mode);
+
+                        if (matched) {
+                            int slot = found_count.fetch_add(1, std::memory_order_relaxed);
+                            if (slot < limit) {
+                                std::string serialized = serialize_item(full, std::string(nm), lst, lst, is_dir, is_sym, show_hidden, false);
+                                std::lock_guard<std::mutex> rlk(res_mtx);
+                                items.push_back(std::move(serialized));
+                            }
+                            if (slot + 1 >= limit) {
+                                stop.store(true, std::memory_order_relaxed);
+                                q_cv.notify_all();
+                                break;
+                            }
+                        }
+                        if (is_dir && !is_sym && !should_skip_search_dir(nm, is_root_slash))
+                            local_dirs.push_back(std::move(full));
+                    }
+                    closedir(d);
+                }
+            }
+
+            {
+                std::lock_guard<std::mutex> lk(q_mtx);
+                if (!stop.load(std::memory_order_relaxed) && !local_dirs.empty()) {
+                    for (auto &sub : local_dirs)
+                        queue.push_back(std::move(sub));
+                }
+                --active_workers;
+                if (queue.empty() && active_workers == 0)
+                    stop.store(true, std::memory_order_relaxed);
+            }
+            q_cv.notify_all();
         }
-        closedir(d);
-    }
+    };
+
+    std::vector<std::thread> threads;
+    threads.reserve(static_cast<size_t>(num_threads));
+    for (int i = 0; i < num_threads; ++i)
+        threads.emplace_back(worker);
+    for (auto &th : threads)
+        th.join();
 
     std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"items\":[";
     for (size_t i = 0; i < items.size(); ++i) {
@@ -826,6 +986,20 @@ static int cmd_rename(const std::string &raw_path, const std::string &new_name) 
     return 0;
 }
 
+static std::string format_mode_str(mode_t m) {
+    std::string s(9, '-');
+    if (m & S_IRUSR) s[0] = 'r';
+    if (m & S_IWUSR) s[1] = 'w';
+    if (m & S_IXUSR) s[2] = 'x';
+    if (m & S_IRGRP) s[3] = 'r';
+    if (m & S_IWGRP) s[4] = 'w';
+    if (m & S_IXGRP) s[5] = 'x';
+    if (m & S_IROTH) s[6] = 'r';
+    if (m & S_IWOTH) s[7] = 'w';
+    if (m & S_IXOTH) s[8] = 'x';
+    return s;
+}
+
 static int cmd_meta(const std::string &raw_path) {
     std::string path = expand_path(raw_path);
     struct stat lst {}, st {};
@@ -835,14 +1009,35 @@ static int cmd_meta(const std::string &raw_path) {
     }
     bool is_sym = S_ISLNK(lst.st_mode);
     bool ok_st = is_sym ? (stat(path.c_str(), &st) == 0) : (st = lst, true);
+    if (!ok_st) st = lst;
     bool is_dir = ok_st && S_ISDIR(st.st_mode);
     std::string name = fs::path(path).filename().string();
     std::string kind = kind_from_name(name, is_dir);
 
+    std::string sym_target;
+    std::string sym_resolved;
+    if (is_sym) {
+        char link_buf[PATH_MAX];
+        ssize_t n = readlink(path.c_str(), link_buf, sizeof(link_buf) - 1);
+        if (n > 0) {
+            link_buf[n] = '\0';
+            sym_target = std::string(link_buf);
+            char real_buf[PATH_MAX];
+            if (realpath(path.c_str(), real_buf))
+                sym_resolved = std::string(real_buf);
+        }
+    }
+
     struct passwd *pw = getpwuid(st.st_uid);
     std::string owner = pw ? pw->pw_name : std::to_string(st.st_uid);
+    struct group *gr = getgrgid(st.st_gid);
+    std::string grp = gr ? gr->gr_name : std::to_string(st.st_gid);
+    mode_t perms = st.st_mode & 07777;
     char mode_buf[12];
-    std::snprintf(mode_buf, sizeof(mode_buf), "%04o", st.st_mode & 07777);
+    std::snprintf(mode_buf, sizeof(mode_buf), "%04o", perms);
+    std::string mode_str = format_mode_str(st.st_mode);
+    bool is_exec = !is_dir && ((st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0);
+    bool can_chmod = (st.st_uid == getuid() || getuid() == 0);
 
     std::string extra = "{";
     bool first_m = true;
@@ -903,7 +1098,16 @@ static int cmd_meta(const std::string &raw_path) {
               << ",\"size\":" << static_cast<long long>(st.st_size)
               << ",\"mtime\":" << stat_mtime_ms(st)
               << ",\"mode\":" << jstr(mode_buf)
+              << ",\"modeStr\":" << jstr(mode_str)
+              << ",\"modeBits\":" << static_cast<int>(perms)
               << ",\"owner\":" << jstr(owner)
+              << ",\"group\":" << jstr(grp)
+              << ",\"isExecutable\":" << (is_exec ? "true" : "false")
+              << ",\"canChmod\":" << (can_chmod ? "true" : "false")
+              << ",\"isSymlink\":" << (is_sym ? "true" : "false")
+              << ",\"symlinkTarget\":" << jstr(sym_target)
+              << ",\"symlinkResolved\":" << jstr(sym_resolved)
+              << ",\"symlinkBroken\":" << ((is_sym && !ok_st) ? "true" : "false")
               << ",\"meta\":" << extra
               << "}\n";
     return 0;
@@ -1111,7 +1315,56 @@ static std::string parse_gvfs_label_and_uri(const std::string &nm, std::string &
         uri_out = "sftp://" + (user.empty() ? "" : (user + "@")) + host + (port.empty() ? "" : (":" + port));
         return user.empty() ? host : (user + "@" + host);
     }
+    if (scheme == "mtp" || scheme == "gphoto2" || scheme == "afc") {
+        std::string host = params["host"];
+        if (!host.empty()) {
+            uri_out = scheme + "://" + host + "/";
+            std::string clean = url_decode(host);
+            for (char &c : clean) if (c == '_') c = ' ';
+            // Collapse leading duplicate vendor token (e.g. "SAMSUNG SAMSUNG Android ...")
+            size_t sp1 = clean.find(' ');
+            if (sp1 != std::string::npos) {
+                std::string first = clean.substr(0, sp1);
+                if (clean.size() > sp1 + 1 + first.size() &&
+                    clean.compare(sp1 + 1, first.size(), first) == 0 &&
+                    (clean.size() == sp1 + 1 + first.size() || clean[sp1 + 1 + first.size()] == ' ')) {
+                    clean = clean.substr(sp1 + 1);
+                }
+            }
+            return clean;
+        }
+    }
     return nm;
+}
+
+static std::string normalize_gvfs_uri(std::string u) {
+    while (!u.empty() && (u.back() == '/' || u.back() == '\r' || u.back() == '\n' || u.back() == ' '))
+        u.pop_back();
+    return u;
+}
+
+static std::string find_gvfs_mountpoint_for_uri(const std::string &uri) {
+    std::string target = normalize_gvfs_uri(uri);
+    if (target.empty()) return "";
+    std::string target_dec = url_decode(target);
+    std::string gvfs_dir = "/run/user/" + std::to_string(getuid()) + "/gvfs";
+    DIR *gd = opendir(gvfs_dir.c_str());
+    if (!gd) return "";
+    std::string found;
+    struct dirent *ent;
+    while ((ent = readdir(gd)) != nullptr) {
+        if (ent->d_name[0] == '.') continue;
+        std::string nm(ent->d_name);
+        std::string u;
+        parse_gvfs_label_and_uri(nm, u);
+        std::string u_norm = normalize_gvfs_uri(u);
+        if (!u_norm.empty() && (u_norm == target || url_decode(u_norm) == target_dec)) {
+            found = gvfs_dir + "/" + nm;
+            break;
+        }
+    }
+    closedir(gd);
+    return found;
 }
 
 static std::string fmt_storage_label(unsigned long long bytes) {
@@ -1164,7 +1417,12 @@ static int cmd_roots() {
             size_t idx = blks.size();
             blks.push_back(std::move(b));
             blk_by_name[blks[idx].name] = idx;
-            if (!blks[idx].path.empty()) blk_by_path[blks[idx].path] = idx;
+            if (!blks[idx].path.empty()) {
+                blk_by_path[blks[idx].path] = idx;
+                std::error_code ec;
+                auto canon = fs::canonical(blks[idx].path, ec);
+                if (!ec && !canon.empty()) blk_by_path[canon.string()] = idx;
+            }
         }
         // Propagate parent disk attributes (model, tran, rm, hotplug) to partitions
         for (auto &b : blks) {
@@ -1192,8 +1450,30 @@ static int cmd_roots() {
     std::unordered_set<std::string> seen_devs;
 
     static const std::unordered_set<std::string> real_fs = {
-        "ext4","ext3","ext2","btrfs","xfs","zfs","ntfs","ntfs3","fuseblk","vfat","exfat","fat32","f2fs",
-        "iso9660","udf","hfsplus","cifs","smb3","nfs","nfs4","fuse.sshfs","fuse.rclone","fuse.gvfsd-fuse"
+        "ext4","ext3","ext2","btrfs","bcachefs","xfs","zfs","jfs","reiserfs","nilfs2","ufs",
+        "ntfs","ntfs3","ntfs-3g","fuseblk","fuse.ntfs","fuse.ntfs-3g",
+        "vfat","exfat","fuse.exfat","fat32","fat","msdos","f2fs",
+        "iso9660","udf","hfsplus","hfs","apfs","fuse.apfs","fuse.hfsplus",
+        "cifs","smb3","smb","smbfs","nfs","nfs4","9p","virtiofs",
+        "fuse.sshfs","fuse.rclone","fuse.gvfsd-fuse",
+        "fuse.mergerfs","fuse.gocryptfs","fuse.cryfs","fuse.encfs","fuse.veracrypt",
+        "fuse.davfs","fuse.curlftpfs","fuse.mtpfs","fuse.simple-mtpfs","fuse.jmtpfs","fuse.ifuse"
+    };
+
+    auto is_excluded_mount = [](const std::string &m) -> bool {
+        if (m == "/") return false;
+        if (m == "/home") return true;
+        auto is_dir_or_sub = [&](const char *prefix) {
+            size_t len = std::strlen(prefix);
+            return m.rfind(prefix, 0) == 0 && (m.size() == len || m[len] == '/');
+        };
+        if (is_dir_or_sub("/boot") || is_dir_or_sub("/snap") || is_dir_or_sub("/nix") || is_dir_or_sub("/tmp"))
+            return true;
+        if (m.rfind("/var/", 0) == 0) {
+            if (is_dir_or_sub("/var/mnt") || is_dir_or_sub("/var/media")) return false;
+            return true;
+        }
+        return false;
     };
 
     // 1. Parse /proc/mounts for all mounted local/network/fuse filesystems
@@ -1205,35 +1485,58 @@ static int cmd_roots() {
         if (!(iss >> dev >> mnt >> fstype)) continue;
         for (size_t pos = 0; (pos = mnt.find("\\040", pos)) != std::string::npos; )
             mnt.replace(pos, 4, " ");
-        if (!real_fs.count(fstype)) continue;
-        if (mnt.rfind("/boot", 0) == 0 || mnt.rfind("/snap", 0) == 0 || mnt.rfind("/var/", 0) == 0 ||
-            mnt.rfind("/home", 0) == 0 || mnt.rfind("/nix", 0) == 0 || mnt.rfind("/tmp", 0) == 0) {
-            if (mnt != "/") continue;
-        }
+        for (size_t pos = 0; (pos = mnt.find("\\011", pos)) != std::string::npos; )
+            mnt.replace(pos, 4, "\t");
+        std::string fs_low = to_lower(fstype);
+        if (fs_low == "fuse.gvfsd-fuse") continue;
+        if (!real_fs.count(fs_low)) continue;
+        if (is_excluded_mount(mnt)) continue;
         if (!seen_mounts.insert(mnt).second) continue;
 
+        bool is_net_or_fuse = (fs_low == "cifs" || fs_low == "smb3" || fs_low == "smb" || fs_low == "smbfs" ||
+                               fs_low == "nfs" || fs_low == "nfs4" || fs_low == "9p" || fs_low == "virtiofs" ||
+                               fs_low.rfind("fuse.", 0) == 0);
         struct statvfs vfs {};
-        if (statvfs(mnt.c_str(), &vfs) != 0) continue;
-        unsigned long long total = static_cast<unsigned long long>(vfs.f_blocks) * vfs.f_frsize;
-        unsigned long long free_b = static_cast<unsigned long long>(vfs.f_bavail) * vfs.f_frsize;
-        if (total == 0) continue;
-        unsigned long long used = total > free_b ? (total - free_b) : 0;
+        unsigned long long total = 0, free_b = 0, used = 0;
+        if (statvfs(mnt.c_str(), &vfs) == 0) {
+            total = static_cast<unsigned long long>(vfs.f_blocks) * vfs.f_frsize;
+            free_b = static_cast<unsigned long long>(vfs.f_bavail) * vfs.f_frsize;
+            used = total > free_b ? (total - free_b) : 0;
+        } else if (!is_net_or_fuse) {
+            continue;
+        }
+        if (total == 0 && !is_net_or_fuse) continue;
 
         const BlkInfo *blk = nullptr;
         auto bit = blk_by_path.find(dev);
         if (bit != blk_by_path.end()) blk = &blks[bit->second];
-        if (!dev.empty() && dev[0] == '/') seen_devs.insert(dev);
+        if (!dev.empty() && dev[0] == '/') {
+            seen_devs.insert(dev);
+            std::error_code ec;
+            auto canon = fs::canonical(dev, ec);
+            if (!ec && !canon.empty()) {
+                seen_devs.insert(canon.string());
+                if (!blk) {
+                    auto bit2 = blk_by_path.find(canon.string());
+                    if (bit2 != blk_by_path.end()) blk = &blks[bit2->second];
+                }
+            }
+        }
 
-        bool removable = (mnt.rfind("/run/media/", 0) == 0 || mnt.rfind("/media/", 0) == 0);
+        bool removable = (mnt.rfind("/run/media/", 0) == 0 || mnt.rfind("/media/", 0) == 0 || mnt.rfind("/var/media/", 0) == 0);
         if (blk && (blk->rm || blk->hotplug || blk->tran == "usb" || blk->tran == "mmc")) removable = true;
 
         std::string type = "disk";
         std::string icon = "hard_drive_2";
         bool ejectable = removable;
-        if (fstype == "cifs" || fstype == "smb3" || fstype == "nfs" || fstype == "nfs4" || fstype == "fuse.sshfs") {
+        if (fs_low == "cifs" || fs_low == "smb3" || fs_low == "smb" || fs_low == "smbfs" ||
+            fs_low == "nfs" || fs_low == "nfs4" || fs_low == "fuse.sshfs" ||
+            fs_low == "fuse.davfs" || fs_low == "fuse.curlftpfs") {
             type = "network"; icon = "lan"; ejectable = true;
-        } else if (fstype == "fuse.rclone") {
+        } else if (fs_low == "fuse.rclone") {
             type = "cloud"; icon = "cloud"; ejectable = true;
+        } else if (fs_low == "fuse.mtpfs" || fs_low == "fuse.simple-mtpfs" || fs_low == "fuse.jmtpfs" || fs_low == "fuse.ifuse") {
+            type = "phone"; icon = "smartphone"; removable = true; ejectable = true;
         } else if (removable) {
             type = "external"; icon = "usb"; ejectable = true;
         } else if (mnt != "/") {
@@ -1281,8 +1584,11 @@ static int cmd_roots() {
     };
     for (const auto &b : blks) {
         if (b.path.empty() || seen_devs.count(b.path)) continue;
-        if (b.type != "part" && !(b.type == "disk" && !b.has_children)) continue;
-        if (b.fstype.empty() || !real_fs.count(b.fstype)) continue;
+        bool valid_type = (b.type == "part" || b.type == "crypt" || b.type == "lvm" || b.type == "md" ||
+                           (b.type == "disk" && !b.has_children));
+        if (!valid_type) continue;
+        std::string fs_low = to_lower(b.fstype);
+        if (fs_low.empty() || !real_fs.count(fs_low)) continue;
         if (b.name.rfind("zram", 0) == 0 || b.name.rfind("loop", 0) == 0) continue;
         if (!b.mountpoint.empty()) continue;
         if (b.size < 32ULL * 1024ULL * 1024ULL) continue;
@@ -1300,7 +1606,61 @@ static int cmd_roots() {
         mounts.push_back({"dev:" + b.path, b.path, "", b.fstype, type, label, model, icon, "", b.size, 0, 0, removable, false, false});
     }
 
-    // 3. Inspect GVFS mounts (/run/user/$UID/gvfs) for MTP phones / SMB / SFTP / Google Drive
+    // 3. Inspect GVFS mounts (/run/user/$UID/gvfs) for MTP/AFC phones / PTP cameras / SMB / SFTP / Google Drive
+    // Also parse `gio mount -li` to get friendly names for mounted GVFS volumes and discover unmounted USB MTP/PTP/AFC devices.
+    struct GioVol {
+        std::string label;
+        std::string uri;
+        std::string scheme;
+        bool mounted = false;
+        bool can_mount = false;
+    };
+    std::vector<GioVol> gio_vols;
+    std::unordered_map<std::string, std::string> uri_to_label;
+    {
+        std::string gio_out, gio_err;
+        if (run_cmd_ex({"gio", "mount", "-li"}, "", gio_out, gio_err) == 0 && !gio_out.empty()) {
+            std::istringstream gss(gio_out);
+            std::string line;
+            bool in_vol = false;
+            GioVol cur;
+            auto flush_vol = [&]() {
+                if (!in_vol || cur.uri.empty()) return;
+                std::string norm = normalize_gvfs_uri(cur.uri);
+                if (!cur.label.empty()) uri_to_label[norm] = cur.label;
+                if (cur.scheme == "mtp" || cur.scheme == "gphoto2" || cur.scheme == "afc") {
+                    gio_vols.push_back(cur);
+                }
+            };
+            while (std::getline(gss, line)) {
+                size_t first = line.find_first_not_of(" \t");
+                if (first == std::string::npos) continue;
+                std::string trimmed = line.substr(first);
+                if (trimmed.rfind("Drive(", 0) == 0) {
+                    flush_vol();
+                    in_vol = false;
+                    cur = GioVol{};
+                } else if (trimmed.rfind("Volume(", 0) == 0) {
+                    flush_vol();
+                    in_vol = true;
+                    cur = GioVol{};
+                    auto col = trimmed.find("): ");
+                    if (col != std::string::npos) cur.label = trimmed.substr(col + 3);
+                } else if (in_vol && trimmed.rfind("Mount(", 0) == 0) {
+                    cur.mounted = true;
+                } else if (in_vol && trimmed.rfind("activation_root=", 0) == 0) {
+                    cur.uri = trimmed.substr(16);
+                    auto sep = cur.uri.find("://");
+                    if (sep != std::string::npos) cur.scheme = cur.uri.substr(0, sep);
+                } else if (in_vol && trimmed == "can_mount=1") {
+                    cur.can_mount = true;
+                }
+            }
+            flush_vol();
+        }
+    }
+
+    std::unordered_set<std::string> seen_gvfs_uris;
     std::string gvfs_dir = "/run/user/" + std::to_string(getuid()) + "/gvfs";
     DIR *gd = opendir(gvfs_dir.c_str());
     if (gd) {
@@ -1320,7 +1680,15 @@ static int cmd_roots() {
             std::string type = "network", icon = "lan", fs_label = "GVFS", uri;
             bool rem = false;
             std::string label = parse_gvfs_label_and_uri(nm, uri);
+            if (!uri.empty()) {
+                std::string norm = normalize_gvfs_uri(uri);
+                seen_gvfs_uris.insert(norm);
+                auto it = uri_to_label.find(norm);
+                if (it != uri_to_label.end() && !it->second.empty()) label = it->second;
+            }
             if (nm.rfind("mtp:", 0) == 0) { type = "phone"; icon = "smartphone"; fs_label = "MTP"; rem = true; }
+            else if (nm.rfind("afc:", 0) == 0) { type = "phone"; icon = "smartphone"; fs_label = "AFC"; rem = true; }
+            else if (nm.rfind("gphoto2:", 0) == 0) { type = "external"; icon = "photo_camera"; fs_label = "PTP"; rem = true; }
             else if (nm.rfind("google-drive:", 0) == 0) { type = "cloud"; icon = "cloud"; fs_label = "Cloud"; }
             else if (nm.rfind("smb-share:", 0) == 0) { fs_label = "SMB"; icon = "lan"; }
             else if (nm.rfind("sftp:", 0) == 0) {
@@ -1335,6 +1703,18 @@ static int cmd_roots() {
             mounts.push_back({mnt, nm, mnt, fs_label, type, label, nm, icon, uri, total, used, free_b, rem, true, true});
         }
         closedir(gd);
+    }
+
+    // 4. Add unmounted USB MTP / AFC / GPhoto2 devices discovered via `gio mount -li`
+    for (const auto &v : gio_vols) {
+        std::string norm = normalize_gvfs_uri(v.uri);
+        if (norm.empty() || seen_gvfs_uris.count(norm)) continue;
+        if (!v.can_mount && !v.mounted) continue;
+        std::string type = (v.scheme == "gphoto2") ? "external" : "phone";
+        std::string icon = (v.scheme == "gphoto2") ? "photo_camera" : "smartphone";
+        std::string fs_label = (v.scheme == "mtp") ? "MTP" : (v.scheme == "afc" ? "AFC" : "PTP");
+        std::string label = !v.label.empty() ? v.label : norm;
+        mounts.push_back({v.uri, v.uri, "", fs_label, type, label, label, icon, v.uri, 0, 0, 0, true, false, false});
     }
 
     std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"roots\":[";
@@ -1363,45 +1743,224 @@ static int cmd_roots() {
     return 0;
 }
 
+static std::string unescape_mount_path(std::string mnt) {
+    for (size_t pos = 0; (pos = mnt.find("\\040", pos)) != std::string::npos; )
+        mnt.replace(pos, 4, " ");
+    for (size_t pos = 0; (pos = mnt.find("\\011", pos)) != std::string::npos; )
+        mnt.replace(pos, 4, "\t");
+    return mnt;
+}
+
+static std::string find_mountpoint_for_device(const std::string &device) {
+    if (device.empty()) return "";
+    std::error_code ec;
+    std::string real_dev = device;
+    auto canon = fs::canonical(device, ec);
+    if (!ec && !canon.empty()) real_dev = canon.string();
+
+    // 1. Check /proc/mounts directly (zero subprocesses, completely locale-independent)
+    std::ifstream in("/proc/mounts");
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream iss(line);
+        std::string src, mnt, fstype;
+        if (!(iss >> src >> mnt >> fstype)) continue;
+        if (src == device || src == real_dev) {
+            return unescape_mount_path(mnt);
+        }
+        if (!src.empty() && src[0] == '/') {
+            std::error_code ec2;
+            auto sc = fs::canonical(src, ec2);
+            if (!ec2 && sc.string() == real_dev) {
+                return unescape_mount_path(mnt);
+            }
+        }
+    }
+
+    // 2. Fallback to findmnt (handles dm/btrfs/bind mounts cleanly)
+    std::string out, err;
+    if (run_cmd_ex({"findmnt", "-n", "-o", "TARGET", "-S", real_dev}, "", out, err) == 0) {
+        std::istringstream iss(out);
+        std::string first;
+        if (std::getline(iss, first)) {
+            while (!first.empty() && (first.back() == '\r' || first.back() == '\n')) first.pop_back();
+            if (!first.empty()) return first;
+        }
+    }
+
+    // 3. Fallback to lsblk
+    if (run_cmd_ex({"lsblk", "-dn", "-o", "MOUNTPOINT", real_dev}, "", out, err) == 0) {
+        std::istringstream iss(out);
+        std::string first;
+        if (std::getline(iss, first)) {
+            while (!first.empty() && (first.back() == '\r' || first.back() == '\n')) first.pop_back();
+            if (!first.empty()) return first;
+        }
+    }
+    return "";
+}
+
+static std::string trim_error_msg(std::string s) {
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    while (!s.empty() && (s.front() == '\n' || s.front() == '\r' || s.front() == ' ')) s.erase(s.begin());
+    for (char &c : s) {
+        if (c == '\n' || c == '\r') c = ' ';
+    }
+    return s;
+}
+
 static int cmd_mount_device(const std::string &device) {
     if (device.empty()) {
         std::cout << "{\"ok\":false,\"error\":\"No device specified\"}\n";
         return 1;
     }
-    std::string out;
-    if (run_cmd({"udisksctl", "mount", "-b", device}, out) == 0) {
-        // Parse: "Mounted /dev/nvme1n1p3 at /run/media/pedro/..."
-        std::string mnt;
+
+    // GVFS URI (e.g. mtp://..., gphoto2://..., afc://...)
+    if (device.find("://") != std::string::npos) {
+        std::string existing_gvfs = find_gvfs_mountpoint_for_uri(device);
+        if (!existing_gvfs.empty()) {
+            std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"mount\":" << jstr(existing_gvfs) << ",\"alreadyMounted\":true}\n";
+            return 0;
+        }
+        std::string out, err;
+        int rc = run_cmd_ex({"gio", "mount", device}, "", out, err);
+        std::string mnt = find_gvfs_mountpoint_for_uri(device);
+        for (int i = 0; mnt.empty() && i < 15; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            mnt = find_gvfs_mountpoint_for_uri(device);
+        }
+        if (!mnt.empty()) {
+            std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"mount\":" << jstr(mnt) << "}\n";
+            return 0;
+        }
+        std::string detail = trim_error_msg(err);
+        if (detail.empty()) detail = (rc == 0) ? "Mounted, but GVFS path did not appear" : ("Failed to mount " + device);
+        std::cout << "{\"ok\":false,\"error\":" << jstr(detail) << "}\n";
+        return 1;
+    }
+
+    // Already mounted? Return existing mountpoint immediately.
+    std::string existing = find_mountpoint_for_device(device);
+    if (!existing.empty()) {
+        std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"mount\":" << jstr(existing) << ",\"alreadyMounted\":true}\n";
+        return 0;
+    }
+
+    std::string out, err_udisks, err_gio, err_gdbus;
+
+    // 1. Primary: udisksctl mount -b <device> (supports polkit interactive auth)
+    int rc_u = run_cmd_ex({"udisksctl", "mount", "-b", device}, "", out, err_udisks);
+    std::string mnt = find_mountpoint_for_device(device);
+    if (mnt.empty() && rc_u == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        mnt = find_mountpoint_for_device(device);
+    }
+    if (mnt.empty() && rc_u == 0) {
+        // Fallback stdout parse (English locale) if /proc/mounts didn't reflect it yet
         auto pos = out.find(" at ");
         if (pos != std::string::npos) {
             mnt = out.substr(pos + 4);
             while (!mnt.empty() && (mnt.back() == '\n' || mnt.back() == '\r' || mnt.back() == '.' || mnt.back() == ' '))
                 mnt.pop_back();
         }
+    }
+    if (!mnt.empty()) {
         std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"mount\":" << jstr(mnt) << "}\n";
         return 0;
     }
-    std::cout << "{\"ok\":false,\"error\":" << jstr("Failed to mount " + device) << "}\n";
+
+    // 2. Fallback: gio mount -d <device> (GVFS UDisks2 volume monitor)
+    int rc_g = run_cmd_ex({"gio", "mount", "-d", device}, "", out, err_gio);
+    mnt = find_mountpoint_for_device(device);
+    if (mnt.empty() && rc_g == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        mnt = find_mountpoint_for_device(device);
+    }
+    if (!mnt.empty()) {
+        std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"mount\":" << jstr(mnt) << "}\n";
+        return 0;
+    }
+
+    // 3. Fallback: direct UDisks2 D-Bus Filesystem.Mount (same call Dolphin/Solid makes)
+    std::error_code ec;
+    std::string real_dev = device;
+    auto canon = fs::canonical(device, ec);
+    if (!ec && !canon.empty()) real_dev = canon.string();
+    if (real_dev.rfind("/dev/", 0) == 0) {
+        std::string dev_base = fs::path(real_dev).filename().string();
+        bool safe_base = !dev_base.empty();
+        for (char c : dev_base) {
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') {
+                safe_base = false;
+                break;
+            }
+        }
+        if (safe_base) {
+            std::string obj_path = "/org/freedesktop/UDisks2/block_devices/" + dev_base;
+            int rc_d = run_cmd_ex({
+                "gdbus", "call", "--system",
+                "--dest", "org.freedesktop.UDisks2",
+                "--object-path", obj_path,
+                "--method", "org.freedesktop.UDisks2.Filesystem.Mount",
+                "{}"
+            }, "", out, err_gdbus);
+            mnt = find_mountpoint_for_device(device);
+            if (mnt.empty() && rc_d == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                mnt = find_mountpoint_for_device(device);
+            }
+            if (!mnt.empty()) {
+                std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"mount\":" << jstr(mnt) << "}\n";
+                return 0;
+            }
+        }
+    }
+
+    // Pick the most informative real error message
+    std::string detail;
+    if (rc_u != 127 && !trim_error_msg(err_udisks).empty()) detail = trim_error_msg(err_udisks);
+    else if (rc_g != 127 && !trim_error_msg(err_gio).empty()) detail = trim_error_msg(err_gio);
+    else if (!trim_error_msg(err_gdbus).empty()) detail = trim_error_msg(err_gdbus);
+    else detail = "Failed to mount " + device;
+
+    std::cout << "{\"ok\":false,\"error\":" << jstr(detail) << "}\n";
     return 1;
 }
 
 static int cmd_eject(const std::string &mount_or_dev) {
-    std::string out;
+    std::string out, err;
     if (mount_or_dev.rfind("/dev/", 0) == 0) {
-        if (run_cmd({"udisksctl", "unmount", "-b", mount_or_dev, "--no-user-interaction"}, out) == 0) {
+        if (run_cmd_ex({"udisksctl", "unmount", "-b", mount_or_dev, "--no-user-interaction"}, "", out, err) == 0) {
             std::cout << "{\"ok\":true,\"backend\":\"cpp\"}\n";
             return 0;
         }
     }
-    if (run_cmd({"gio", "mount", "-u", mount_or_dev}, out) == 0) {
+    if (run_cmd_ex({"gio", "mount", "-u", mount_or_dev}, "", out, err) == 0) {
         std::cout << "{\"ok\":true,\"backend\":\"cpp\"}\n";
         return 0;
     }
-    if (run_cmd({"udisksctl", "unmount", "-b", mount_or_dev, "--no-user-interaction"}, out) == 0) {
+    std::string err2;
+    if (run_cmd_ex({"udisksctl", "unmount", "-b", mount_or_dev, "--no-user-interaction"}, "", out, err2) == 0) {
         std::cout << "{\"ok\":true,\"backend\":\"cpp\"}\n";
         return 0;
     }
-    std::cout << "{\"ok\":false,\"error\":\"Failed to eject mount\"}\n";
+    std::string detail = !err.empty() ? err : err2;
+    while (!detail.empty() && (detail.back() == '\n' || detail.back() == '\r')) detail.pop_back();
+    // Friendly busy-device diagnostics if target is in use
+    std::string busy_procs;
+    if (detail.find("busy") != std::string::npos || detail.find("Target is busy") != std::string::npos ||
+        detail.find("in use") != std::string::npos) {
+        std::string lout, lerr;
+        if (run_cmd_ex({"fuser", "-m", "-v", mount_or_dev}, "", lout, lerr) == 0 || !lout.empty()) {
+            std::string raw = !lout.empty() ? lout : lerr;
+            if (raw.size() > 240) raw = raw.substr(0, 240);
+            busy_procs = raw;
+        }
+    }
+    std::string msg = detail.empty() ? "Failed to eject mount" : detail;
+    std::cout << "{\"ok\":false,\"error\":" << jstr(msg)
+              << ",\"busy\":" << (busy_procs.empty() ? "false" : "true")
+              << ",\"busyDetail\":" << jstr(busy_procs) << "}\n";
     return 1;
 }
 
@@ -1438,21 +1997,39 @@ static int cmd_compress(const std::string &paths_json, const std::string &dest) 
     }
     if (base_dir.empty()) base_dir = "/";
 
-    std::vector<std::string> args = {"zip", "-r", "-q", out_path.string()};
+    std::vector<std::string> rels;
     for (const auto &ap : abs_paths) {
         fs::path rel = ap.lexically_relative(base_dir);
         std::string rs = rel.string();
         if (rs.empty() || rs == ".") rs = ap.filename().string();
-        args.push_back(rs);
+        rels.push_back(rs);
     }
-    // Remove stale target zip so we create a fresh archive cleanly
+
+    std::string lower = to_lower(out_path.string());
+    std::vector<std::string> args;
+    if (lower.size() >= 7 && lower.compare(lower.size() - 7, 7, ".tar.gz") == 0 ||
+        (lower.size() >= 4 && lower.compare(lower.size() - 4, 4, ".tgz") == 0)) {
+        args = {"tar", "-czf", out_path.string()};
+    } else if ((lower.size() >= 7 && lower.compare(lower.size() - 7, 7, ".tar.xz") == 0) ||
+               (lower.size() >= 4 && lower.compare(lower.size() - 4, 4, ".txz") == 0)) {
+        args = {"tar", "-cJf", out_path.string()};
+    } else if (lower.size() >= 8 && lower.compare(lower.size() - 8, 8, ".tar.zst") == 0) {
+        args = {"tar", "--zstd", "-cf", out_path.string()};
+    } else if (lower.size() >= 3 && lower.compare(lower.size() - 3, 3, ".7z") == 0) {
+        args = {"7z", "a", "-y", out_path.string()};
+    } else {
+        args = {"zip", "-r", "-q", out_path.string()};
+    }
+    for (const auto &r : rels) args.push_back(r);
+
+    // Remove stale target archive so we create a fresh archive cleanly
     fs::remove(out_path, ec);
     std::string out, err;
     if (run_cmd_ex(args, base_dir.string(), out, err) == 0) {
         std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"dest\":" << jstr(out_path.string()) << "}\n";
         return 0;
     }
-    std::string msg = err.empty() ? "zip failed" : err;
+    std::string msg = err.empty() ? "Archive creation failed" : err;
     while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
     std::cout << "{\"ok\":false,\"error\":" << jstr(msg) << "}\n";
     return 1;
@@ -1717,6 +2294,383 @@ static int cmd_extract(const std::string &raw_path, const std::string &raw_dest)
     }, "Unsupported archive format");
 }
 
+static int cmd_chmod(const std::string &raw_path, const std::string &mode_s) {
+    std::string path = expand_path(raw_path);
+    if (path.empty() || mode_s.empty()) {
+        std::cout << "{\"ok\":false,\"error\":\"Missing path or mode\"}\n";
+        return 1;
+    }
+    char *endp = nullptr;
+    unsigned long val = std::strtoul(mode_s.c_str(), &endp, 8);
+    if (!endp || *endp != '\0' || val > 07777) {
+        std::cout << "{\"ok\":false,\"error\":\"Invalid octal mode\"}\n";
+        return 1;
+    }
+    if (::chmod(path.c_str(), static_cast<mode_t>(val)) != 0) {
+        std::cout << "{\"ok\":false,\"error\":" << jstr(std::strerror(errno)) << "}\n";
+        return 1;
+    }
+    struct stat st {};
+    if (stat(path.c_str(), &st) != 0) {
+        std::cout << "{\"ok\":true,\"backend\":\"cpp\"}\n";
+        return 0;
+    }
+    mode_t perms = st.st_mode & 07777;
+    char mode_buf[12];
+    std::snprintf(mode_buf, sizeof(mode_buf), "%04o", perms);
+    bool is_exec = !S_ISDIR(st.st_mode) && ((st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0);
+    std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"mode\":" << jstr(mode_buf)
+              << ",\"modeStr\":" << jstr(format_mode_str(st.st_mode))
+              << ",\"modeBits\":" << static_cast<int>(perms)
+              << ",\"isExecutable\":" << (is_exec ? "true" : "false") << "}\n";
+    return 0;
+}
+
+static int cmd_checksum(const std::string &raw_path) {
+    std::string path = expand_path(raw_path);
+    struct stat st {};
+    if (stat(path.c_str(), &st) != 0 || S_ISDIR(st.st_mode)) {
+        std::cout << "{\"ok\":false,\"error\":\"Not a readable file\"}\n";
+        return 1;
+    }
+    auto run_hash = [&](const std::string &tool) -> std::string {
+        std::string out, err;
+        if (run_cmd_ex({tool, path}, "", out, err) == 0 && !out.empty()) {
+            auto sp = out.find_first_of(" \t\r\n");
+            return sp == std::string::npos ? out : out.substr(0, sp);
+        }
+        return "";
+    };
+    std::string sha256 = run_hash("sha256sum");
+    std::string md5 = run_hash("md5sum");
+    if (sha256.empty() && md5.empty()) {
+        std::cout << "{\"ok\":false,\"error\":\"Failed to compute checksum\"}\n";
+        return 1;
+    }
+    std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"path\":" << jstr(path)
+              << ",\"sha256\":" << jstr(sha256)
+              << ",\"md5\":" << jstr(md5) << "}\n";
+    return 0;
+}
+
+static int cmd_archive_list(const std::string &raw_path) {
+    std::string path = expand_path(raw_path);
+    std::string lower = to_lower(path);
+    std::string out, err;
+    int rc = 127;
+
+    bool is_tar = has_suffix(lower, ".tar") || has_suffix(lower, ".tar.gz") || has_suffix(lower, ".tgz") ||
+        has_suffix(lower, ".tar.bz2") || has_suffix(lower, ".tbz2") || has_suffix(lower, ".tbz") ||
+        has_suffix(lower, ".tar.xz") || has_suffix(lower, ".txz") ||
+        has_suffix(lower, ".tar.zst") || has_suffix(lower, ".tzst");
+
+    std::vector<std::string> entries;
+    if (is_tar) {
+        rc = run_cmd_ex({"tar", "-tf", path}, "", out, err);
+        if (rc != 0) rc = run_cmd_ex({"bsdtar", "-tf", path}, "", out, err);
+        if (rc == 0) {
+            std::istringstream iss(out);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (!line.empty()) entries.push_back(line);
+            }
+        }
+    } else if (has_suffix(lower, ".zip") || has_suffix(lower, ".jar") || has_suffix(lower, ".apk") || has_suffix(lower, ".cbz")) {
+        rc = run_cmd_ex({"unzip", "-Z1", path}, "", out, err);
+        if (rc != 0) rc = run_cmd_ex({"bsdtar", "-tf", path}, "", out, err);
+        if (rc == 0) {
+            std::istringstream iss(out);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (!line.empty()) entries.push_back(line);
+            }
+        }
+    }
+    if (entries.empty()) {
+        // Fallback: 7z l -slt (works for .7z, .zip, .rar, .tar, .iso, etc.)
+        rc = run_cmd_ex({"7z", "l", "-slt", path}, "", out, err);
+        if (rc == 0) {
+            std::istringstream iss(out);
+            std::string line;
+            bool in_list = false;
+            while (std::getline(iss, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line == "----------") { in_list = true; continue; }
+                if (in_list && line.rfind("Path = ", 0) == 0) {
+                    entries.push_back(line.substr(7));
+                }
+            }
+        }
+    }
+    if (entries.empty() && (has_suffix(lower, ".rar") || has_suffix(lower, ".cbr"))) {
+        rc = run_cmd_ex({"unrar", "lb", path}, "", out, err);
+        if (rc == 0) {
+            std::istringstream iss(out);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (!line.empty()) entries.push_back(line);
+            }
+        }
+    }
+
+    if (rc != 0 && entries.empty()) {
+        std::string msg = err.empty() ? "Could not list archive contents" : err;
+        while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
+        std::cout << "{\"ok\":false,\"error\":" << jstr(msg) << "}\n";
+        return 1;
+    }
+
+    size_t total = entries.size();
+    size_t cap = std::min<size_t>(total, 500);
+    std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"path\":" << jstr(path)
+              << ",\"totalCount\":" << total << ",\"entries\":[";
+    for (size_t i = 0; i < cap; ++i) {
+        if (i) std::cout << ",";
+        const std::string &e = entries[i];
+        bool is_d = (!e.empty() && e.back() == '/');
+        std::cout << "{\"name\":" << jstr(e) << ",\"isDir\":" << (is_d ? "true" : "false") << "}";
+    }
+    std::cout << "]}\n";
+    return 0;
+}
+
+static int cmd_mount_iso(const std::string &raw_path) {
+    std::string path = expand_path(raw_path);
+    std::string out, err;
+    if (run_cmd_ex({"udisksctl", "loop-setup", "-r", "-f", path, "--no-user-interaction"}, "", out, err) != 0) {
+        std::string msg = err.empty() ? "Failed to attach ISO loop device" : err;
+        while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
+        std::cout << "{\"ok\":false,\"error\":" << jstr(msg) << "}\n";
+        return 1;
+    }
+    // Parse: "Mapped file ... as /dev/loop0."
+    std::string dev;
+    auto pos = out.find("/dev/loop");
+    if (pos != std::string::npos) {
+        size_t end = pos;
+        while (end < out.size() && (std::isalnum(static_cast<unsigned char>(out[end])) || out[end] == '/'))
+            end++;
+        dev = out.substr(pos, end - pos);
+    }
+    if (dev.empty()) {
+        std::cout << "{\"ok\":false,\"error\":\"Could not determine loop device\"}\n";
+        return 1;
+    }
+    // Wait briefly for udev/udisks to probe filesystem, then mount if not auto-mounted
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    std::string mout, merr;
+    std::string mnt;
+    if (run_cmd_ex({"udisksctl", "mount", "-b", dev, "--no-user-interaction"}, "", mout, merr) == 0) {
+        auto mpos = mout.find(" at ");
+        if (mpos != std::string::npos) {
+            mnt = mout.substr(mpos + 4);
+            while (!mnt.empty() && (mnt.back() == '\n' || mnt.back() == '\r' || mnt.back() == '.' || mnt.back() == ' '))
+                mnt.pop_back();
+        }
+    } else {
+        // Check if already auto-mounted by desktop
+        std::string iout, ierr;
+        if (run_cmd_ex({"lsblk", "-no", "MOUNTPOINT", dev}, "", iout, ierr) == 0) {
+            std::istringstream iss(iout);
+            std::string l;
+            while (std::getline(iss, l)) {
+                if (!l.empty() && l[0] == '/') { mnt = l; break; }
+            }
+        }
+    }
+    std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"device\":" << jstr(dev)
+              << ",\"mount\":" << jstr(mnt) << "}\n";
+    return 0;
+}
+
+static int cmd_unmount_iso(const std::string &dev) {
+    if (dev.empty()) {
+        std::cout << "{\"ok\":false,\"error\":\"No loop device specified\"}\n";
+        return 1;
+    }
+    std::string out, err;
+    run_cmd_ex({"udisksctl", "unmount", "-b", dev, "--no-user-interaction"}, "", out, err);
+    if (run_cmd_ex({"udisksctl", "loop-delete", "-b", dev, "--no-user-interaction"}, "", out, err) == 0) {
+        std::cout << "{\"ok\":true,\"backend\":\"cpp\"}\n";
+        return 0;
+    }
+    std::string msg = err.empty() ? "Failed to detach ISO loop device" : err;
+    while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
+    std::cout << "{\"ok\":false,\"error\":" << jstr(msg) << "}\n";
+    return 1;
+}
+
+static int cmd_complete(const std::string &raw_prefix) {
+    std::string prefix = expand_path(raw_prefix);
+    if (prefix.empty()) prefix = home_dir() + "/";
+    fs::path dir_path;
+    std::string stem;
+    if (!prefix.empty() && prefix.back() == '/') {
+        dir_path = fs::path(prefix);
+        stem = "";
+    } else {
+        fs::path p(prefix);
+        dir_path = p.parent_path();
+        if (dir_path.empty()) dir_path = "/";
+        stem = p.filename().string();
+    }
+    std::string stem_low = to_lower(stem);
+    bool show_hidden = !stem.empty() && stem[0] == '.';
+    std::vector<std::string> matches;
+    std::error_code ec;
+    if (fs::is_directory(dir_path, ec)) {
+        for (const auto &ent : fs::directory_iterator(dir_path, fs::directory_options::skip_permission_denied, ec)) {
+            if (!ent.is_directory(ec)) continue;
+            std::string nm = ent.path().filename().string();
+            if (!show_hidden && !nm.empty() && nm[0] == '.') continue;
+            if (!stem_low.empty()) {
+                std::string nlow = to_lower(nm);
+                if (nlow.rfind(stem_low, 0) != 0) continue;
+            }
+            std::string full = ent.path().string();
+            if (full.empty() || full.back() != '/') full += "/";
+            matches.push_back(full);
+            if (matches.size() >= 24) break;
+        }
+    }
+    std::sort(matches.begin(), matches.end());
+    if (matches.size() > 16) matches.resize(16);
+    std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"items\":[";
+    for (size_t i = 0; i < matches.size(); ++i) {
+        if (i) std::cout << ",";
+        std::cout << jstr(matches[i]);
+    }
+    std::cout << "]}\n";
+    return 0;
+}
+
+static int cmd_watch(const std::string &raw_path) {
+    std::string path = expand_path(raw_path);
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd < 0) {
+        std::cout << "{\"ok\":false,\"error\":\"inotify_init1 failed\"}\n" << std::flush;
+        return 1;
+    }
+    uint32_t mask = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
+                    IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF;
+    int wd = inotify_add_watch(fd, path.c_str(), mask);
+    if (wd < 0) {
+        close(fd);
+        std::cout << "{\"ok\":false,\"error\":" << jstr(std::strerror(errno)) << "}\n" << std::flush;
+        return 1;
+    }
+
+    struct pollfd fds[2];
+    fds[0].fd = fd;
+    fds[0].events = POLLIN;
+    fds[1].fd = STDIN_FILENO;
+    fds[1].events = POLLIN | POLLHUP | POLLERR;
+
+    bool dirty = false;
+    auto last_event = std::chrono::steady_clock::now();
+    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+
+    while (true) {
+        int timeout_ms = dirty ? 250 : 2000;
+        int ret = poll(fds, 2, timeout_ms);
+        if (ret < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        // Exit immediately if parent closes stdin or writes anything ("stop")
+        if (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL))
+            break;
+        if (fds[1].revents & POLLIN) {
+            char tmp[64];
+            ssize_t r = read(STDIN_FILENO, tmp, sizeof(tmp));
+            if (r <= 0) break;
+            std::string cmd(tmp, static_cast<size_t>(r));
+            if (cmd.find("stop") != std::string::npos || cmd.find("quit") != std::string::npos)
+                break;
+        }
+        if (fds[0].revents & POLLIN) {
+            while (true) {
+                ssize_t len = read(fd, buf, sizeof(buf));
+                if (len <= 0) break;
+                dirty = true;
+                last_event = std::chrono::steady_clock::now();
+            }
+        }
+        if (dirty) {
+            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - last_event).count();
+            if (elapsed >= 240) {
+                dirty = false;
+                std::cout << "{\"event\":\"changed\",\"path\":" << jstr(path) << "}\n" << std::flush;
+            }
+        }
+    }
+    inotify_rm_watch(fd, wd);
+    close(fd);
+    return 0;
+}
+
+static int cmd_batch_rename(const std::string &pairs_json) {
+    // Expects flat alternating array: [from1, to1, from2, to2, ...]
+    auto flat = parse_json_string_array(pairs_json);
+    if (flat.size() < 2 || (flat.size() % 2) != 0) {
+        std::cout << "{\"ok\":false,\"error\":\"Invalid rename pairs\"}\n";
+        return 1;
+    }
+    struct Pair { fs::path src; fs::path dst; fs::path tmp; };
+    std::vector<Pair> pairs;
+    std::string pid_tag = std::to_string(getpid()) + "-" + std::to_string(std::time(nullptr));
+    for (size_t i = 0; i < flat.size(); i += 2) {
+        fs::path s(expand_path(flat[i]));
+        fs::path d(expand_path(flat[i + 1]));
+        if (s == d) continue;
+        fs::path t = s.parent_path() / (".fm-br-" + pid_tag + "-" + std::to_string(i / 2));
+        pairs.push_back({s, d, t});
+    }
+    // Phase 1: move sources to unique temp names to avoid A->B, B->A collisions
+    std::vector<Pair> staged;
+    std::vector<std::string> errs;
+    std::error_code ec;
+    for (auto &p : pairs) {
+        ec.clear();
+        fs::rename(p.src, p.tmp, ec);
+        if (ec) {
+            errs.push_back(p.src.filename().string() + ": " + ec.message());
+        } else {
+            staged.push_back(p);
+        }
+    }
+    // Phase 2: move temp names to final destinations
+    std::vector<std::pair<std::string, std::string>> done;
+    for (auto &p : staged) {
+        ec.clear();
+        fs::rename(p.tmp, p.dst, ec);
+        if (ec) {
+            errs.push_back(p.dst.filename().string() + ": " + ec.message());
+            std::error_code rec;
+            fs::rename(p.tmp, p.src, rec);
+        } else {
+            done.push_back({p.src.string(), p.dst.string()});
+        }
+    }
+    std::cout << "{\"ok\":" << (done.empty() && !errs.empty() ? "false" : "true")
+              << ",\"backend\":\"cpp\",\"count\":" << done.size() << ",\"renamed\":[";
+    for (size_t i = 0; i < done.size(); ++i) {
+        if (i) std::cout << ",";
+        std::cout << "{\"from\":" << jstr(done[i].first) << ",\"to\":" << jstr(done[i].second) << "}";
+    }
+    std::cout << "],\"errors\":[";
+    for (size_t i = 0; i < errs.size(); ++i) {
+        if (i) std::cout << ",";
+        std::cout << jstr(errs[i]);
+    }
+    std::cout << "]}\n";
+    return (done.empty() && !errs.empty()) ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     std::ios::sync_with_stdio(false);
     if (argc < 2) {
@@ -1732,7 +2686,7 @@ int main(int argc, char **argv) {
     };
 
     if (cmd == "ping") {
-        std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"version\":1}\n";
+        std::cout << "{\"ok\":true,\"backend\":\"cpp\",\"version\":2}\n";
         return 0;
     }
     if (cmd == "list") {
@@ -1752,7 +2706,15 @@ int main(int argc, char **argv) {
     if (cmd == "mkdir") return cmd_mkdir(arg_val("--parent", home_dir()), arg_val("--name", ""));
     if (cmd == "touch") return cmd_touch(arg_val("--parent", home_dir()), arg_val("--name", "New document.txt"));
     if (cmd == "rename") return cmd_rename(arg_val("--path", ""), arg_val("--name", ""));
+    if (cmd == "batch-rename") return cmd_batch_rename(arg_val("--pairs-json", "[]"));
     if (cmd == "meta") return cmd_meta(arg_val("--path", ""));
+    if (cmd == "chmod") return cmd_chmod(arg_val("--path", ""), arg_val("--mode", ""));
+    if (cmd == "checksum") return cmd_checksum(arg_val("--path", ""));
+    if (cmd == "archive-list") return cmd_archive_list(arg_val("--path", ""));
+    if (cmd == "mount-iso") return cmd_mount_iso(arg_val("--path", ""));
+    if (cmd == "unmount-iso") return cmd_unmount_iso(arg_val("--device", ""));
+    if (cmd == "complete") return cmd_complete(arg_val("--prefix", ""));
+    if (cmd == "watch") return cmd_watch(arg_val("--path", home_dir()));
     if (cmd == "du") return cmd_du(arg_val("--path", home_dir()), std::atoi(arg_val("--limit", "6").c_str()));
     if (cmd == "mount-device") return cmd_mount_device(arg_val("--device", ""));
     if (cmd == "eject") return cmd_eject(arg_val("--mount", ""));

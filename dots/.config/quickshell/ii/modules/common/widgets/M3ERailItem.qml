@@ -35,8 +35,21 @@ RippleButton {
     property bool prevHot: false
     property bool nextHot: false
 
+    // Sidebar Edit Mode support (Sidebar.tsx)
+    property bool editing: false
+    property bool hiddenRow: false
+    property bool isPinRow: false
+    property bool canMoveUp: false
+    property bool canMoveDown: false
+    property string editIconTooltip: "Change icon"
+
     signal triggered()
     signal trailingClicked()
+    signal editToggleHide()
+    signal editUnpin()
+    signal editMove(int delta)
+    signal editIconClicked()
+    signal contextMenuRequested(real x, real y)
 
     readonly property bool isHot: root.current || root.down || root.dragOver
     readonly property real rBig: Math.round(23 * Appearance.rounding.scale)
@@ -45,6 +58,12 @@ RippleButton {
     implicitHeight: 46
     padding: 0
     toggled: root.current
+    opacity: (root.editing && root.hiddenRow) ? 0.45 : 1.0
+
+    Behavior on opacity {
+        enabled: !Appearance.reducedMotion
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
 
     colBackground: root.dragOver
         ? Appearance.colors.colTertiaryContainer
@@ -71,7 +90,16 @@ RippleButton {
         animation: Appearance.animation.elementMove.numberAnimation.createObject(this)
     }
 
-    onClicked: root.triggered()
+    onClicked: {
+        if (!root.editing)
+            root.triggered();
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        enabled: !root.editing
+        onTapped: ev => root.contextMenuRequested(ev.position.x, ev.position.y)
+    }
 
     readonly property color fgColor: root.current
         ? Appearance.colors.colOnPrimary
@@ -85,8 +113,8 @@ RippleButton {
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: root.collapsed ? 0 : 7
-            anchors.rightMargin: root.collapsed ? 0 : 12
-            spacing: 12
+            anchors.rightMargin: root.collapsed ? 0 : (root.editing ? 114 : 12)
+            spacing: root.editing ? 8 : 12
 
             // Leading 32x32 circular icon badge
             Item {
@@ -104,14 +132,18 @@ RippleButton {
                         ? Qt.alpha(Appearance.colors.colOnPrimary, 0.14)
                         : (root.dragOver
                             ? Qt.alpha(Appearance.colors.colOnTertiaryContainer, 0.14)
-                            : Appearance.colors.colLayer1)
+                            : ((root.editing && root.isPinRow)
+                                ? Appearance.colors.colSecondaryContainer
+                                : Appearance.colors.colLayer1))
 
                     MaterialSymbol {
                         anchors.centerIn: parent
                         text: root.dragOver ? "download" : root.symbol
                         iconSize: 18
                         fill: 1
-                        color: root.fgColor
+                        color: (!root.current && !root.dragOver && root.editing && root.isPinRow)
+                            ? Appearance.colors.colOnSecondaryContainer
+                            : root.fgColor
                     }
                 }
 
@@ -141,12 +173,13 @@ RippleButton {
                     elide: Text.ElideRight
                     font.pixelSize: 14
                     font.weight: root.current ? Font.Bold : Font.Medium
+                    font.strikeout: root.editing && root.hiddenRow
                     color: root.fgColor
                 }
 
                 // Thin storage usage bar (Drives / Devices)
                 Rectangle {
-                    visible: root.usageRatio >= 0
+                    visible: root.usageRatio >= 0 && !root.editing
                     Layout.fillWidth: true
                     implicitHeight: 4
                     radius: 2
@@ -166,7 +199,7 @@ RippleButton {
 
             // Optional count badge
             Rectangle {
-                visible: !root.collapsed && root.badgeText.length > 0
+                visible: !root.collapsed && !root.editing && root.badgeText.length > 0
                 Layout.alignment: Qt.AlignVCenter
                 implicitHeight: 20
                 implicitWidth: Math.max(20, badgeLbl.implicitWidth + 12)
@@ -189,7 +222,7 @@ RippleButton {
 
             // Optional trailing percentage / value text
             StyledText {
-                visible: !root.collapsed && root.trailingText.length > 0
+                visible: !root.collapsed && !root.editing && root.trailingText.length > 0
                 Layout.alignment: Qt.AlignVCenter
                 text: root.trailingText
                 font.pixelSize: 14
@@ -200,7 +233,7 @@ RippleButton {
 
             // Optional trailing icon or clickable eject action
             RippleButton {
-                visible: !root.collapsed && root.trailingIcon.length > 0 && root.trailingClickable
+                visible: !root.collapsed && !root.editing && root.trailingIcon.length > 0 && root.trailingClickable
                 Layout.alignment: Qt.AlignVCenter
                 implicitWidth: 28
                 implicitHeight: 28
@@ -225,13 +258,115 @@ RippleButton {
             }
 
             MaterialSymbol {
-                visible: !root.collapsed && root.trailingIcon.length > 0 && !root.trailingClickable
+                visible: !root.collapsed && !root.editing && root.trailingIcon.length > 0 && !root.trailingClickable
                 Layout.alignment: Qt.AlignVCenter
                 text: root.trailingIcon
                 iconSize: 16
                 opacity: 0.65
                 color: root.fgColor
             }
+        }
+    }
+
+    // Clickable icon-change overlay for pinned folders in edit mode (z: 10 above RippleButton)
+    RippleButton {
+        visible: !root.collapsed && root.editing && root.isPinRow
+        x: 7
+        anchors.verticalCenter: parent.verticalCenter
+        z: 10
+        implicitWidth: 32
+        implicitHeight: 32
+        width: 32
+        height: 32
+        buttonRadius: 16
+        padding: 0
+        colBackground: "transparent"
+        colBackgroundHover: Qt.alpha(root.current ? Appearance.colors.colOnPrimary : Appearance.colors.colOnSecondaryContainer, 0.16)
+        onClicked: root.editIconClicked()
+
+        StyledToolTip {
+            text: root.editIconTooltip
+        }
+    }
+
+    // Edit-mode clickable controls placed ABOVE RippleButton's inner MouseArea (z: 10)
+    Row {
+        id: editControlsOverlay
+        visible: !root.collapsed && root.editing
+        anchors.right: parent.right
+        anchors.rightMargin: 6
+        anchors.verticalCenter: parent.verticalCenter
+        z: 10
+        spacing: 2
+
+        RippleButton {
+            visible: root.canMoveUp
+            implicitWidth: 24
+            implicitHeight: 24
+            width: 24
+            height: 24
+            anchors.verticalCenter: parent.verticalCenter
+            buttonRadius: 12
+            padding: 0
+            colBackground: "transparent"
+            colBackgroundHover: Qt.alpha(root.fgColor, 0.14)
+            onClicked: root.editMove(-1)
+            contentItem: MaterialSymbol {
+                anchors.centerIn: parent
+                text: "keyboard_arrow_up"
+                iconSize: 16
+                color: root.fgColor
+                opacity: 0.85
+            }
+        }
+
+        RippleButton {
+            visible: root.canMoveDown
+            implicitWidth: 24
+            implicitHeight: 24
+            width: 24
+            height: 24
+            anchors.verticalCenter: parent.verticalCenter
+            buttonRadius: 12
+            padding: 0
+            colBackground: "transparent"
+            colBackgroundHover: Qt.alpha(root.fgColor, 0.14)
+            onClicked: root.editMove(1)
+            contentItem: MaterialSymbol {
+                anchors.centerIn: parent
+                text: "keyboard_arrow_down"
+                iconSize: 16
+                color: root.fgColor
+                opacity: 0.85
+            }
+        }
+
+        RippleButton {
+            implicitWidth: 28
+            implicitHeight: 28
+            width: 28
+            height: 28
+            anchors.verticalCenter: parent.verticalCenter
+            buttonRadius: 14
+            padding: 0
+            colBackground: "transparent"
+            colBackgroundHover: Qt.alpha(root.fgColor, 0.14)
+            onClicked: root.isPinRow ? root.editUnpin() : root.editToggleHide()
+            contentItem: MaterialSymbol {
+                anchors.centerIn: parent
+                text: root.isPinRow ? "keep_off" : (root.hiddenRow ? "visibility_off" : "visibility")
+                iconSize: 17
+                color: root.fgColor
+                opacity: 0.9
+            }
+        }
+
+        MaterialSymbol {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "drag_indicator"
+            iconSize: 18
+            color: root.fgColor
+            opacity: 0.55
         }
     }
 

@@ -20,11 +20,13 @@ Singleton {
     property bool islandDashboardOpen: false
     property bool modesOpen: false
     property bool notesAppOpen: false
+    property string notesAppPendingNote: ""
     property bool notesOpen: false
     property string timetableRequestedDate: ""
     property int timetableNavigationRequest: 0
     property bool osdVolumeOpen: false
-    property bool overlayOpen: false
+    // Standalone app windows are always an active interactive surface, so StyledToolTip works on buttons.
+    property bool overlayOpen: true
     property bool overviewOpen: false
     property bool policiesPanelOpen: false
     property bool dashboardPanelOpen: false

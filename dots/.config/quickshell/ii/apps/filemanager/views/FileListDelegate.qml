@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import Quickshell.Widgets
 import qs.services
 import qs.modules.common
 import qs.modules.common.widgets
@@ -24,6 +23,8 @@ Item {
     property string subText: ""
     property string customIcon: ""
     property string customHue: ""
+    property bool fromPhone: false
+    property var tags: []
     property Item dragSurface: null
     property bool dragEnabled: true
     property int tileSize: 146
@@ -39,15 +40,6 @@ Item {
 
     readonly property bool isDir: !!(root.item?.isDir || root.item?.kind === "folder")
     readonly property bool isHidden: !!(root.item?.hidden || String(root.item?.name ?? "").startsWith("."))
-    readonly property var hue: FileManagerStyle.hueTokens((root.isDir && root.customHue.length > 0) ? root.customHue : Fmt.hueForItem(root.item))
-    readonly property bool isMedia: !isDir && (String(root.item?.kind ?? "") === "image" || String(root.item?.kind ?? "") === "video")
-    readonly property string cachedThumb: {
-        void FileManagerService.thumbRev;
-        return isMedia ? FileManagerService.thumbFor(root.item?.path ?? "") : "";
-    }
-    readonly property string mediaSource: cachedThumb.length > 0
-        ? ("file://" + cachedThumb)
-        : (String(root.item?.kind ?? "") === "image" ? ("file://" + String(root.item?.path ?? "")) : "")
     readonly property int childCount: Number(root.item?.childCount ?? 0)
 
     readonly property real sizeT: Math.max(0, Math.min(1, (root.tileSize - 88) / 152.0))
@@ -58,6 +50,10 @@ Item {
 
     implicitHeight: Math.round(38 + sizeT * 50)
     opacity: root.cut ? 0.45 : 1.0
+    property bool _pooled: false
+
+    ListView.onPooled: root._pooled = true
+    ListView.onReused: root._pooled = false
 
     HoverHandler {
         id: rowHover
@@ -157,42 +153,52 @@ Item {
                 Layout.fillWidth: true
                 spacing: 12
 
-                ClippingRectangle {
+                Item {
+                    id: artBox
                     implicitWidth: root.thumbDim
                     implicitHeight: root.thumbDim
-                    radius: root.selected ? Math.round(root.thumbDim / 2) : Math.round(8 + root.sizeT * 8)
-                    color: root.mediaSource.length > 0 ? FileManagerStyle.colSurfaceHigh : root.hue.container
 
-                    Behavior on radius {
-                        enabled: !FileManagerStyle.reducedMotion
-                        animation: FileManagerStyle.motionDefault.numberAnimation.createObject(this)
-                    }
-
-                    Image {
+                    Loader {
+                        id: artLoader
                         anchors.fill: parent
-                        visible: root.mediaSource.length > 0
-                        source: root.mediaSource
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        cache: true
-                        autoTransform: true
-                        smooth: true
-                        mipmap: true
-                        sourceSize: Qt.size(root.thumbBucket, root.thumbBucket)
+                        active: !root._pooled && !!root.item && String(root.item.path ?? "").length > 0
+                        sourceComponent: root.isDir ? folderArtComp : fileThumbComp
                     }
 
-                    MaterialSymbol {
-                        anchors.centerIn: parent
-                        visible: root.mediaSource.length === 0
-                        text: (root.isDir && root.customIcon.length > 0) ? root.customIcon : Fmt.iconForItem(root.item)
-                        iconSize: Math.round(16 + root.sizeT * 14)
-                        fill: 1
-                        color: root.hue.onContainer
+                    Component {
+                        id: folderArtComp
+                        Item {
+                            FolderArt {
+                                anchors.centerIn: parent
+                                width: parent.width
+                                height: FileManagerStyle.simpleIcons ? width : Math.round(width / 1.25)
+                                item: root.item
+                                customIcon: root.customIcon
+                                customHue: root.customHue
+                                hovered: rowHover.hovered
+                                dropOver: root.dropOver
+                                dimmed: root.isHidden || root.cut
+                            }
+                        }
                     }
-                    Rectangle {
-                        anchors.fill: parent
-                        visible: root.isHidden
-                        color: Qt.alpha(FileManagerStyle.colSurfaceLow, 0.45)
+
+                    Component {
+                        id: fileThumbComp
+                        Item {
+                            FileThumb {
+                                anchors.fill: parent
+                                item: root.item
+                                thumbBucket: root.thumbBucket
+                                dimmed: root.isHidden || root.cut
+                                listMode: true
+                                radius: root.selected ? Math.round(root.thumbDim / 2) : Math.round(8 + root.sizeT * 8)
+
+                                Behavior on radius {
+                                    enabled: !FileManagerStyle.reducedMotion
+                                    NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -280,10 +286,13 @@ Item {
                     Layout.fillWidth: true
                     spacing: 1
 
-                    StyledText {
+                    Text {
                         Layout.fillWidth: true
+                        renderType: Text.QtRendering
+                        verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         text: String(root.item?.name ?? "")
+                        font.family: FileManagerStyle.fontMain
                         font.pixelSize: Math.round(12 + root.sizeT * 3)
                         font.weight: root.selected ? Font.Bold : Font.Medium
                         color: root.selected
@@ -291,15 +300,18 @@ Item {
                             : (root.isHidden ? FileManagerStyle.colSubtext : FileManagerStyle.colOnSurface)
                     }
 
-                    StyledText {
+                    Text {
                         visible: root.implicitHeight >= 56
                         Layout.fillWidth: true
+                        renderType: Text.QtRendering
+                        verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         text: root.subText.length > 0
                             ? root.subText
                             : (root.isDir
-                                ? `${root.childCount} ${root.childCount === 1 ? Translation.tr("item") : Translation.tr("items")}`
+                                ? (root.childCount >= 0 ? `${root.childCount} ${root.childCount === 1 ? Translation.tr("item") : Translation.tr("items")}` : Translation.tr("Folder"))
                                 : Fmt.kindInfo(root.item?.kind).label)
+                        font.family: FileManagerStyle.fontMain
                         font.pixelSize: 11
                         color: root.selected ? Qt.alpha(FileManagerStyle.colOnSecondaryContainer, 0.72) : FileManagerStyle.colSubtext
                     }
@@ -312,40 +324,70 @@ Item {
                     fill: 1
                     color: FileManagerStyle.colAmber
                 }
+
+                MaterialSymbol {
+                    visible: root.fromPhone
+                    text: "smartphone"
+                    iconSize: 16
+                    fill: 1
+                    color: FileManagerStyle.colTertiary
+                }
+
+                Row {
+                    visible: Array.isArray(root.tags) && root.tags.length > 0
+                    spacing: 4
+                    Repeater {
+                        model: Array.isArray(root.tags) ? root.tags.slice(0, 3) : []
+                        delegate: Rectangle {
+                            required property var modelData
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: FileManagerStyle.tagColor(String(modelData))
+                        }
+                    }
+                }
             }
 
             // Modified column (150px)
-            StyledText {
+            Text {
                 visible: !root.tightWidth
                 Layout.preferredWidth: root.compactWidth ? 105 : 150
+                renderType: Text.QtRendering
+                verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: root.subText.length > 0 ? root.subText : Fmt.fmtAgo(root.item?.mtime ?? 0)
+                font.family: FileManagerStyle.fontMain
                 font.pixelSize: Math.round(12 + root.sizeT * 1.5)
-                font.variableAxes: FileManagerStyle.axesCondensed
                 color: root.selected ? Qt.alpha(FileManagerStyle.colOnSecondaryContainer, 0.8) : FileManagerStyle.colSubtext
             }
 
             // Type column (140px, hidden on compact widths)
-            StyledText {
+            Text {
                 visible: !root.compactWidth
                 Layout.preferredWidth: 140
+                renderType: Text.QtRendering
+                verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: root.isDir ? Translation.tr("Folder") : Fmt.kindInfo(root.item?.kind).label
+                font.family: FileManagerStyle.fontMain
                 font.pixelSize: Math.round(12 + root.sizeT * 1.5)
                 color: root.selected ? Qt.alpha(FileManagerStyle.colOnSecondaryContainer, 0.8) : FileManagerStyle.colSubtext
             }
 
             // Size column (90px, right-aligned)
-            StyledText {
+            Text {
                 Layout.preferredWidth: 90
+                renderType: Text.QtRendering
                 horizontalAlignment: Text.AlignRight
+                verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: root.isDir
-                    ? `${root.childCount} ${root.childCount === 1 ? "item" : "items"}`
+                    ? (root.childCount >= 0 ? `${root.childCount} ${root.childCount === 1 ? "item" : "items"}` : "—")
                     : Fmt.fmtSize(root.item?.size ?? 0)
+                font.family: FileManagerStyle.fontMain
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
-                font.variableAxes: FileManagerStyle.axesCondensed
                 color: root.selected ? FileManagerStyle.colOnSecondaryContainer : FileManagerStyle.colOnSurface
             }
         }

@@ -818,24 +818,42 @@ Item {
              * the island sized itself to the search field first and jumped again when
              * the grid arrived a few frames later.
              */
-            active: content.overviewBuilt
+            active: content.overviewBuilt && content.overviewPanelWindow !== null
             visible: (content.overviewVisible || content.overviewFade > 0.01) && opacity > 0.01
             opacity: content.overviewFade
+
+            function syncSource() {
+                if (active) {
+                    if (source.toString() === "") {
+                        setSource(Quickshell.shellPath("modules/ii/overview/OverviewWidget.qml"), {
+                            hosted: true,
+                            panelWindow: content.overviewPanelWindow,
+                            monitorIndex: content.overviewMonitorIndex,
+                            gridRows: content.overviewRows,
+                            gridColumns: content.overviewColumns,
+                            fixedScale: content.overviewScale,
+                            suppressEntrance: false
+                        });
+                    }
+                } else if (source.toString() !== "") {
+                    setSource("");
+                }
+            }
+
+            onActiveChanged: syncSource()
+            Component.onCompleted: syncSource()
+
             transform: [
                 Translate {
                     y: (1.0 - content.overviewFade) * 16
                 }
             ]
-            sourceComponent: OverviewWidget {
-                hosted: true
-                panelWindow: content.overviewPanelWindow
-                monitorIndex: content.overviewMonitorIndex
-                gridRows: content.overviewRows
-                gridColumns: content.overviewColumns
-                fixedScale: content.overviewScale
-                suppressEntrance: false
-            }
-            
+
+            Binding { target: overviewLoader.item; property: "panelWindow"; value: content.overviewPanelWindow; when: overviewLoader.item !== null }
+            Binding { target: overviewLoader.item; property: "monitorIndex"; value: content.overviewMonitorIndex; when: overviewLoader.item !== null }
+            Binding { target: overviewLoader.item; property: "gridRows"; value: content.overviewRows; when: overviewLoader.item !== null }
+            Binding { target: overviewLoader.item; property: "gridColumns"; value: content.overviewColumns; when: overviewLoader.item !== null }
+            Binding { target: overviewLoader.item; property: "fixedScale"; value: content.overviewScale; when: overviewLoader.item !== null }
         }
 
         // ── A picked colour, and an incoming transfer ────────────────────────────
