@@ -3512,6 +3512,16 @@ Singleton {
                     property real contentTransparency: 0.38
                 }
                 property int blurSize: 10
+                property JsonObject liquidGlass: JsonObject {
+                    property bool enable: true
+                    property real frost: 0.25
+                    property real refraction: 3.20
+                    property real depth: 0.90
+                    property real dispersion: 0.15
+                    property real splay: 0.35
+                    property bool applyToShellApps: true
+                    property list<string> windowClasses: []
+                }
                 // Keep blurSize at its existing path for presets. These defaults
                 // match the II Hyprland look; the compositor still owns enabled.
                 property JsonObject blur: JsonObject {
@@ -5244,6 +5254,8 @@ Singleton {
                 property string centeredBackground: "#000000"
                 property bool animateWallpaperChanges: true
                 property string wallpaperAnimation: ""
+                property string sandTransitionQuality: "auto" // auto | low | medium | high | full
+                property int sandTransitionDuration: 3600
                 property bool zoomOutEnabled: true  // master toggle for zoom-out animations
                 property bool useBackgroundOverviewAlways: false // keep overview background style permanently active on desktop
                 // Desktop shortcut icon scale (apps, folders, files). Fixed
