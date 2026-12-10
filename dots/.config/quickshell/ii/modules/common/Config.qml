@@ -13,6 +13,7 @@ Singleton {
     property string filePath: Directories.shellConfigPath
     property alias options: configOptionsJsonAdapter
     property bool ready: false
+    onReadyChanged: if (ready && Quickshell.env("II_BOOT_TRACE") === "1") console.info("II_BOOT config ready")
     property int readWriteDelay: 75 // milliseconds
     property bool blockWrites: false
     // Wall-clock time (ms) at singleton init. Used to detect legitimately missing
@@ -473,6 +474,14 @@ Singleton {
     readonly property bool applyingExternal: root._incomingRaw !== null
     /// Bumped each time an external change has been fully applied.
     property int externalApplySerial: 0
+    /// Per-area dirty flags recorded during the most recent external apply so
+    /// PresetTransition can skip stages whose targets did not change.
+    property bool lastExternalChangedBar: true
+    property bool lastExternalChangedDock: true
+    property bool lastExternalChangedWidgets: true
+    property bool lastExternalChangedAny: true
+    property var _incomingChangedSections: ({})
+    property bool _incomingWidgetsChanged: false
 
     FileView {
         id: incomingFileView
@@ -541,7 +550,27 @@ Singleton {
         root._stagedTextCurrent = true;
         // A newer file replaces whatever is still queued from an older one.
         root._incomingRaw = raw;
-        root._incomingSections = Object.keys(raw);
+        root._incomingChangedSections = ({});
+        root._incomingWidgetsChanged = false;
+        // Apply structural mode/layout sections first while PanelSchedule.hold
+        // is active: flipping sidebar.sidebarStyle (connectModeActive) or
+        // appearance.fakeScreenRounding before `bar` / `dock` / `background`
+        // tears down panels that are being replaced BEFORE their bindings are
+        // churned by ~100+ property assignments.
+        const priorityOrder = ["panelFamily", "sidebar", "appearance"];
+        const keys = Object.keys(raw);
+        const prioritized = [];
+        for (let i = 0; i < priorityOrder.length; i++) {
+            const k = priorityOrder[i];
+            if (Object.prototype.hasOwnProperty.call(raw, k))
+                prioritized.push(k);
+        }
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            if (priorityOrder.indexOf(k) === -1)
+                prioritized.push(k);
+        }
+        root._incomingSections = prioritized;
         // Build panels once against the final config, not every stage of it.
         PanelSchedule.hold = true;
         incomingStepTimer.stop();
@@ -559,7 +588,8 @@ Singleton {
             // At least one section per frame; more while they stay cheap.
             do {
                 const key = sections.shift();
-                root._assignIncoming(root.options, key, raw[key]);
+                if (root._assignIncoming(root.options, key, raw[key], key))
+                    root._incomingChangedSections[key] = true;
             } while (sections.length > 0 && (GlobalStates.presetHoldMotion || Date.now() - start < root._incomingFrameBudgetMs));
         } finally {
             root._assigningIncoming = false;
@@ -568,6 +598,11 @@ Singleton {
             incomingStepTimer.restart();
             return;
         }
+        const changed = root._incomingChangedSections;
+        root.lastExternalChangedBar = Boolean(changed["bar"] || changed["sidebar"] || changed["appearance"]);
+        root.lastExternalChangedDock = Boolean(changed["dock"] || changed["appearance"]);
+        root.lastExternalChangedWidgets = root._incomingWidgetsChanged;
+        root.lastExternalChangedAny = Object.keys(changed).length > 0;
         root._incomingRaw = null;
         PanelSchedule.hold = false;
         if (root._incomingNeedsSave) {
@@ -583,26 +618,79 @@ Singleton {
         root.externalApplySerial++;
     }
 
-    function _assignIncoming(target, key, next) {
+    function _arraysEqual(current, next) {
+        if (!current || !next)
+            return false;
+        const len = current.length;
+        if (len !== next.length)
+            return false;
+        for (let i = 0; i < len; i++) {
+            const a = current[i];
+            const b = next[i];
+            if (a === b)
+                continue;
+            if (a !== null && b !== null && typeof a === "object" && typeof b === "object")
+                return JSON.stringify(Array.from(current)) === JSON.stringify(next);
+            return false;
+        }
+        return true;
+    }
+
+    function _assignIncoming(target, key, next, path) {
         const current = target[key];
         // Unknown keys are dropped, nulls skipped — as the adapter does.
         if (current === undefined || next === null || next === undefined)
-            return;
+            return false;
         if (typeof next === "object" && !Array.isArray(next)) {
             if (current !== null && typeof current === "object" && !root.isArrayLike(current)) {
-                for (const child in next)
-                    root._assignIncoming(current, child, next[child]);
+                let anyChanged = false;
+                if (path === "bar") {
+                    // Apply structural bar keys first so Bar <-> VerticalBar / Island
+                    // teardown happens before style/widget bindings churn.
+                    const barFirst = ["enable", "vertical", "bottom", "cornerStyle", "floatingNotch"];
+                    for (let i = 0; i < barFirst.length; i++) {
+                        const bk = barFirst[i];
+                        if (Object.prototype.hasOwnProperty.call(next, bk)) {
+                            if (root._assignIncoming(current, bk, next[bk], "bar." + bk))
+                                anyChanged = true;
+                        }
+                    }
+                    for (const child in next) {
+                        if (barFirst.indexOf(child) !== -1)
+                            continue;
+                        if (root._assignIncoming(current, child, next[child], "bar." + child))
+                            anyChanged = true;
+                    }
+                    return anyChanged;
+                }
+                for (const child in next) {
+                    const childPath = path ? (path + "." + child) : child;
+                    if (root._assignIncoming(current, child, next[child], childPath)) {
+                        anyChanged = true;
+                        if (childPath === "background.activeWidgets" || childPath === "background.widgets" || childPath.startsWith("background.widgets."))
+                            root._incomingWidgetsChanged = true;
+                    }
+                }
+                return anyChanged;
             }
-            return;
+            return false;
         }
         if (Array.isArray(next) || root.isArrayLike(current)) {
-            if (JSON.stringify(Array.from(current || [])) !== JSON.stringify(next)) {
+            if (!root._arraysEqual(current, next)) {
                 target[key] = next;
+                if (path && (path === "background.activeWidgets" || path === "background.widgets" || path.startsWith("background.widgets.")))
+                    root._incomingWidgetsChanged = true;
+                return true;
             }
-            return;
+            return false;
         }
-        if (current !== next)
+        if (current !== next) {
             target[key] = next;
+            if (path && (path === "background.activeWidgets" || path === "background.widgets" || path.startsWith("background.widgets.")))
+                root._incomingWidgetsChanged = true;
+            return true;
+        }
+        return false;
     }
 
     Timer {
@@ -3425,6 +3513,16 @@ Singleton {
                     property real contentTransparency: 0.38
                 }
                 property int blurSize: 10
+                property JsonObject liquidGlass: JsonObject {
+                    property bool enable: false
+                    property real frost: 0.25
+                    property real refraction: 3.20
+                    property real depth: 0.90
+                    property real dispersion: 0.15
+                    property real splay: 0.35
+                    property bool applyToShellApps: true
+                    property list<string> windowClasses: []
+                }
                 // Keep blurSize at its existing path for presets. These defaults
                 // match the II Hyprland look; the compositor still owns enabled.
                 property JsonObject blur: JsonObject {
@@ -4942,6 +5040,14 @@ Singleton {
                         property int blurStrength: 70
                         property bool artistChip: true
                     }
+                    property JsonObject media_lyrics: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property string colorVariant: "onSurface"
+                    }
                     property JsonObject compact_media: JsonObject {
                         property bool enable: false
                         property string placementStrategy: "free"
@@ -5149,6 +5255,8 @@ Singleton {
                 property string centeredBackground: "#000000"
                 property bool animateWallpaperChanges: true
                 property string wallpaperAnimation: ""
+                property string sandTransitionQuality: "auto" // auto | low | medium | high | full
+                property int sandTransitionDuration: 3600
                 property bool zoomOutEnabled: true  // master toggle for zoom-out animations
                 property bool useBackgroundOverviewAlways: false // keep overview background style permanently active on desktop
                 // Desktop shortcut icon scale (apps, folders, files). Fixed
@@ -5328,6 +5436,7 @@ Singleton {
                     property bool showPlayerSwitcher: true
                     property bool showSeekBar: true
                     property bool showVolumeSlider: true
+                    property string lyricsTranslationLanguage: ""
                     property int lyricsOffsetMs: 0 // offset in milliseconds for lyrics sync adjustment
                     property JsonObject backgroundAnimation: JsonObject {
                         property bool enable: true
@@ -7364,14 +7473,44 @@ Singleton {
                     property int maxSnoozes: 3
                     property int shutdownGraceSeconds: 30
                 }
-                // Mirror the phone's next alarm over ADB (read-only).
+                // Mirror the phone's next alarm over ADB or ii link (read-only).
                 property JsonObject phoneAlarm: JsonObject {
                     property bool enable: true
                     property int pollMinutes: 10
+                    // Only accept alarms owned by known clock/alarm packages. Many Android apps
+                    // (Samsung Routines, TickTick, Tasker, reminders, calendars) call
+                    // AlarmManager.setAlarmClock() for exact wakeups that are not real alarms.
+                    property bool onlyClockApps: true
+                    // Packages treated as real alarm clock apps when onlyClockApps is enabled.
+                    property list<string> clockPackages: [
+                        "com.google.android.deskclock",
+                        "com.sec.android.app.clockpackage",
+                        "com.android.deskclock",
+                        "com.oneplus.deskclock",
+                        "com.coloros.alarmclock",
+                        "com.miui.clock",
+                        "com.huawei.deskclock",
+                        "com.hihonor.deskclock",
+                        "com.asus.deskclock",
+                        "com.lge.clock",
+                        "com.htc.android.worldclock",
+                        "com.sonyericsson.organizer",
+                        "com.motorola.deskclock",
+                        "com.android.bbk.clock",
+                        "com.vivo.alarmclock",
+                        "com.urbandroid.sleep",
+                        "droom.sleepIfUCan",
+                        "com.amdroidalarmclock.amdroid",
+                        "com.alarmclock.xtreme",
+                        "com.alarmclock.xtreme.free",
+                        "com.simplemobiletools.clock",
+                        "org.fossify.clock",
+                        "com.better.alarm"
+                    ]
                     // Notification app names that mean "the phone's alarm is ringing".
                     property list<string> clockApps: ["Clock", "Relógio", "Alarm", "Alarme", "com.google.android.deskclock", "com.sec.android.app.clockpackage"]
-                    // Packages whose alarm-clock alarms aren't alarms (automations that borrow the API).
-                    property list<string> ignorePackages: ["com.samsung.android.app.routines"]
+                    // Packages whose alarm-clock alarms aren't alarms (automations/reminders that borrow the API).
+                    property list<string> ignorePackages: ["com.samsung.android.app.routines", "com.ticktick.task"]
                 }
                 // The Reminders tab (Samsung Reminder's model). The list itself lives in
                 // $STATE/user/reminders.json; these are its preferences.
