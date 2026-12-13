@@ -70,7 +70,8 @@ Item {
                         visible: cfgType === "bool"
                         text: cfgLabel
                         checked: controlItem.cfgValue ?? (controlItem.modelData.default ?? false)
-                        onCheckedChanged: controlItem.save(checked)
+                        // Every control exists for every key: only the matching one may save.
+                        onCheckedChanged: if (cfgType === "bool") controlItem.save(checked)
                         isFirst: controlItem.isFirstItem
                         isLast: controlItem.isLastItem
                         anchors.fill: parent
@@ -85,7 +86,7 @@ Item {
                         from: controlItem.modelData.min ?? 0
                         to:   controlItem.modelData.max ?? 100
                         stepSize: cfgType === "int" ? 1.0 : (cfgType === "float" ? 0.1 : 0.0)
-                        onValueChanged: controlItem.save(value)
+                        onValueChanged: if (cfgType === "slider" || cfgType === "int" || cfgType === "float") controlItem.save(value)
                         isFirst: controlItem.isFirstItem
                         isLast: controlItem.isLastItem
                         anchors.fill: parent
@@ -142,7 +143,7 @@ Item {
                         placeholderText: controlItem.modelData.placeholder || ""
                         isFirst: controlItem.isFirstItem
                         isLast: controlItem.isLastItem
-                        textField.onEditingFinished: controlItem.save(textField.text)
+                        textField.onEditingFinished: if (cfgType === "string") controlItem.save(textField.text)
                     }
                 }
             }

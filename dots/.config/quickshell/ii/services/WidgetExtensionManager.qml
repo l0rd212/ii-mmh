@@ -50,6 +50,8 @@ Singleton {
         id: extFileView
         path: Directories.widgetExtensionsPath
         watchChanges: true
+        // The settings app is a separate process: pick up what it writes.
+        onFileChanged: reload()
         atomicWrites: true
         adapter: JsonAdapter {
             id: extAdapter
@@ -61,10 +63,21 @@ Singleton {
 
         onLoaded: {
             let d = extAdapter.data || {};
-            root.installedWidgets = d.installedWidgets || {};
-            root.widgetConfigs = d.widgetConfigs || {};
+            // An unsaved local change is newer than the file.
+            if (root.ready && writeTimer.running)
+                return;
+            // Assign only what differs: reassigning rebuilds every consumer,
+            // including the settings control being dragged (own writes).
+            const installed = d.installedWidgets || {};
+            const configs = d.widgetConfigs || {};
+            const installedChanged = !root.ready || JSON.stringify(installed) !== JSON.stringify(root.installedWidgets);
+            if (installedChanged)
+                root.installedWidgets = installed;
+            if (!root.ready || JSON.stringify(configs) !== JSON.stringify(root.widgetConfigs))
+                root.widgetConfigs = configs;
             root.ready = true;
-            root.extensionsChanged();
+            if (installedChanged)
+                root.extensionsChanged();
         }
 
         onLoadFailed: error => {
