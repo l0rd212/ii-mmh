@@ -938,6 +938,80 @@ def _square(img):
     return canvas
 
 
+# ── Scavenged icons: re-seat on the pack's plate ────────────────────────────
+FIT_SCAVENGED_TO_PLATE = True   # False = old behaviour (recolor only, keep source silhouette)
+GLYPH_FILL = 0.58               # share of the plate a bare glyph covers
+
+# The pack's plate (class "ii-plate" in any ii-icon-pack SVG), viewBox 192x192
+_PLATE_SEGMENTS = [
+    ((96, 0.96), (19.97, 0.96), (0.96, 19.97), (0.96, 96)),
+    ((0.96, 96), (0.96, 172.03), (19.97, 191.04), (96, 191.04)),
+    ((96, 191.04), (172.03, 191.04), (191.04, 172.03), (191.04, 96)),
+    ((191.04, 96), (191.04, 19.97), (172.03, 0.96), (96, 0.96)),
+]
+
+
+def _plate_mask(size):
+    """Antialiased 'L' mask of the pack's plate squircle (4x supersampling)."""
+    from PIL import Image, ImageDraw
+    ss = size * 4
+    t = np.linspace(0.0, 1.0, 64)[:, None]
+    pts = []
+    for seg in _PLATE_SEGMENTS:
+        p0, p1, p2, p3 = (np.array(p, dtype=np.float64) for p in seg)
+        pts.append((1 - t) ** 3 * p0 + 3 * (1 - t) ** 2 * t * p1
+                   + 3 * (1 - t) * t ** 2 * p2 + t ** 3 * p3)
+    poly = [(float(x), float(y)) for x, y in np.concatenate(pts) * (ss / 192.0)]
+    mask = Image.new("L", (ss, ss), 0)
+    ImageDraw.Draw(mask).polygon(poly, fill=255)
+    return mask.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _plate_color(palette):
+    """The palette's plate colour, obtained through the same path as any recolored pixel."""
+    from PIL import Image
+    probe = Image.new("RGBA", (1, 1), (0, 0, 255, 255))  # saturated -> full palette weight
+    tm = ToneMap("plate", False, (0.0, 100.0), (ToneMap.PLATE_TONE, ToneMap.PLATE_TONE))
+    r, g, b, _ = recolor_raster_image(probe, tm, palette).getpixel((0, 0))
+    return (r, g, b, 255)
+
+
+def _dominant_color(img):
+    """Most frequent opaque colour (the plate, on a plate-type icon), or None."""
+    arr = np.asarray(img.convert("RGBA"), dtype=np.uint8).reshape(-1, 4)
+    arr = arr[arr[:, 3] > 200]
+    if not len(arr):
+        return None
+    unique, counts = np.unique(np.ascontiguousarray(arr).view(np.uint32).ravel(),
+                               return_counts=True)
+    word = unique[counts.argmax():][:1]
+    r, g, b, _ = (int(c) for c in word.view(np.uint8))
+    return (r, g, b, 255)
+
+
+def fit_to_plate(img, tone_map, palette, size=256):
+    """Give a recolored app icon the pack's silhouette. A plate-type icon fills the
+    squircle (its own corners/margins are cropped or filled with its plate colour); a
+    bare glyph is centred on a fresh plate."""
+    from PIL import Image
+    img = img.convert("RGBA")
+    bbox = img.getchannel("A").point(lambda a: 255 if a > 128 else 0).getbbox()
+    if not bbox:
+        return img.resize((size, size), Image.Resampling.LANCZOS)
+    art = _square(img.crop(bbox))
+    if tone_map.kind == "plate":
+        fill = _dominant_color(art) or _plate_color(palette)
+        art = art.resize((size, size), Image.Resampling.LANCZOS)
+        canvas = Image.alpha_composite(Image.new("RGBA", (size, size), fill), art)
+    else:
+        side = round(size * GLYPH_FILL)
+        art = art.resize((side, side), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (size, size), _plate_color(palette))
+        canvas.alpha_composite(art, ((size - side) // 2, (size - side) // 2))
+    canvas.putalpha(_plate_mask(size))
+    return canvas
+
+
 def recolor_raster_icons(raster_icons, palette, target_apps_dir):
     try:
         from PIL import Image
@@ -951,7 +1025,10 @@ def recolor_raster_icons(raster_icons, palette, target_apps_dir):
             src = Image.open(source_path)
             src.load()
             img = _square(src)
-            img = recolor_raster_image(img, analyze_image(img), palette)
+            tone_map = analyze_image(img)
+            img = recolor_raster_image(img, tone_map, palette)
+            if FIT_SCAVENGED_TO_PLATE:
+                img = fit_to_plate(img, tone_map, palette)
 
             for size in [256, 128, 64, 48, 32, 24, 16]:
                 dest_dir = os.path.join(TARGET_THEME_PATH, f"{size}x{size}/apps")
