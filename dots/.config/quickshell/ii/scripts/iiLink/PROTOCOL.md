@@ -391,7 +391,7 @@ phone; the app's own switch). The phone's own players (`iitools_` buses) are nev
 
 | Direction | Message | |
 | --- | --- | --- |
-| shell → phone | `{"t":"pcMedia","on":true,"id":"<bus>","app","title","artist","album","playing","position":ms,"length":ms,"rate","canPlay","canPause","canNext","canPrevious","canSeek","art":"<md5>","track":"<md5>"}` | On change (coalesced 150 ms) and on connect; `{"t":"pcMedia","on":false}` when nothing plays. The position is only re-sent when it jumps (a seek): the phone runs the clock from `position`, `playing` and `rate`. |
+| shell → phone | `{"t":"pcMedia","on":true,"id":"<bus>","app","title","artist","album","playing","position":ms,"length":ms,"rate","canPlay","canPause","canNext","canPrevious","canSeek","art":"<md5>","track":"<md5>","url","queue":bool}` | On change (coalesced 150 ms) and on connect; `{"t":"pcMedia","on":false}` when nothing plays. The position is only re-sent when it jumps (a seek): the phone runs the clock from `position`, `playing` and `rate`. `queue`: this player shares its queue (below). |
 | shell → phone | `sendFile` purpose `pcMediaArt`, name `<md5>` | The cover, once per image per connection, unless the phone lists it in `caps.have.pcMediaArt`; `art` names it. |
 | phone → shell | `cmd` `pcMedia`, arg `{"a":"play"\|"pause"\|"toggle"\|"next"\|"previous"\|"seek","value"?:ms}` | The phone's buttons. `unsupported` for a seek the player cannot do. |
 
@@ -407,9 +407,26 @@ for as long as a phone does.
 | phone → shell | `cmd` `pcLyrics`, arg `{"a":"watch","on":true\|false}` | Media Mode opened or closed. The phone asks again after a reconnect. |
 | shell → phone | `{"t":"pcLyrics","track":"<md5>","state":"synced"\|"plain"\|"instrumental"\|"searching"\|"none","source","offset":ms,"lines":[{"ms","end"?,"text","words"?:[{"ms","end","text"}]}],"plain"?}` | `track` is the same id as in `pcMedia` (`track`), so the phone drops lyrics that belong to another song. `lines` comes with `synced` (word timing when the source has it, each word keeping its trailing space), `plain` with `plain`. `offset` is the shell's own sync nudge (`background.mediaMode.lyricsOffsetMs`). Resent on any change. |
 
+### The PC's queue
+
+MPRIS carries no queue, so only players that share one have it: today ii Music, whatever its
+source (YouTube Music, local files, a media server). Its MPRIS metadata names a unix socket
+(`ii:queue`, in `$XDG_RUNTIME_DIR`), which the shell opens only while a phone watches
+(`apps/music/MusicQueueLink.qml` has that side's messages). Needs `pcQueue` in the shell's caps,
+offered together with `pcMedia`; `queue` in `pcMedia` says whether the current player has one.
+
+| Direction | Message | |
+| --- | --- | --- |
+| phone → shell | `cmd` `pcQueue`, arg `{"a":"watch","on":true\|false,"after"?:n}` | The queue is on the phone's screen or not, with `n` rows (0–400) wanted after the current one. Asked again with a larger `n` as the list is scrolled, and after a reconnect. |
+| shell → phone | `{"t":"pcQueue","on":true,"index","total","start","more":bool,"items":[{"id","title","artist","length":ms,"art":"<md5>"}]}` | On `watch` and on every change of the queue or the current row: at most 400 rows, up to 20 of them before the current one. `index` (−1: none) and `start` (of `items[0]`) count from the queue's first row. `more`: the player adds songs by itself as it goes. `{"t":"pcQueue","on":false}` when the player has no queue. |
+| phone → shell | `cmd` `pcQueue`, arg `{"a":"select","id"}` | Plays that row. `id` names the row, not the song, so a queue that moved meanwhile still plays what was tapped. `not_found` when the player is gone. |
+| phone → shell | `cmd` `pcQueue`, arg `{"a":"art","keys":["<md5>"]}` | Covers for rows on screen that the phone does not keep (at most 64). |
+| shell → phone | `sendFile` purpose `pcQueueArt`, name `<md5>` | One per cover asked for: a 160 px square JPEG. A cover that cannot be made is not answered. |
+
 ## The shell's look
 
-The desktop wallpaper behind the phone's PC card. Needs `look` in the phone's caps and
+The desktop wallpaper behind the phone's PC card, sent to one phone and to every web device
+that asks (each keeps its own "already sent"). Needs `look` in the device's caps and
 *Settings → ii tools → Wallpaper on phone* (`iiTools.look.enable`).
 
 | Direction | Message | |
@@ -883,6 +900,53 @@ The audio is raw PCM, not a codec: 48 kHz mono `s16le` is 768 kbit/s, nothing fo
 | phone → shell | `{"t":"mic","asking":bool,"reason"?}` | As the webcam's: the phone waits for the user to confirm the PC's `request`; `reason:"notifications"` when it cannot ask. |
 
 Helper op: `{"op":"mic","a":"arm","dev","sid"}` arms a session (one at a time; a new one ends the old with `stopped`) and answers `{"ev":"mic","dev","sid","token"}`; `{"op":"mic","a":"stop"}` ends it. Events: `micLive` (`rate`) at the first chunk, `micEnd` (`reason`) exactly once. The source is `pw-cat --playback --raw` into a node, so there is no kernel module, no null sink and nothing for the shell to route.
+
+## Web access
+
+The listener has two modes. Behind Tailscale Serve it is the plain one described next. With `{"op":"web","a":"start","mode":"local","name":"<name>","port":47211,"setupPort":47212,"dir":"<webDir>"}` it is HTTPS on every interface at `https://<name>.local:<port>`, with a certificate the helper makes and keeps in `<state-dir>/webtls/<name>/` (`webtls.rs`) and a name it answers itself over mDNS (`mdns.rs`). The routes, cookies and messages are the same in both.
+
+- `up` then carries `mode`, `origin`, `fingerprint` (SHA-256 of the root, hex) and `certExpires`; `error` carries `code`: `badName`, `certBroken` (never replaced silently: `{"op":"web","a":"certReset","name"}` does it), `cert` or `port`.
+- `{"ev":"webName","state":"ok"|"taken"|"off","by","msg"}`: whether the name could be announced; `taken` when another address already answers for it.
+- `pair` opens a 15-minute window and, only while it lasts, a plain HTTP server on `setupPort` (`websetup.rs`) with the installation guide (`webDir/setup/`), `/info.json`, `/ca.mobileconfig` and `/ca.crt`. `{"ev":"webSetup","urls":[…],"err"}` says where it is; an empty list, that it closed. It never serves `/web/v1`, and never shows the fingerprint: that is only on the PC's screen.
+- `{"ev":"webStep","step":"opened"|"profile"|"trusted"}`: how far the device being paired got, each once per window and never back. `opened`: the guide's page; `profile`: the certificate file; `trusted`: the guide's test image or an unpaired `/web/v1/session` arrived over the app's address, so the name, the network and the certificate work (behind Tailscale, only this one). Settings shows the matching step.
+- The root's key signs one intermediate and is dropped. Both authorities carry critical name constraints: only `<name>.local`, no IP address.
+- Connections without a session: at most 48, and 16 per address.
+
+A plain HTTP/1.1 and WebSocket listener on `127.0.0.1:<port>` (default 47211), started only while web access is on (`{"op":"web","a":"start",…}`). Tailscale Serve terminates HTTPS in front of it; the native TLS port (47210), `peers.json`, `conns`, and Android pairing are unchanged. Web devices live in `webpeers.json` (0600, `[{id, name, model, tokenHash, pairedAt, lastSeen}]`, bare `id`) and use `web:<id>` ids everywhere on the shell wire. One-shot removal while stopped: `ii_link web-unpair --state-dir DIR --id web:<id>`.
+
+Limits: 16 KiB headers, 4 KiB request body, 10 s request read timeout, 10 s response write timeout (60 s for static files), 32 open web connections, `Transfer-Encoding` rejected, `Connection: close` on HTTP responses. Every HTTP response sends `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, the strict CSP (`default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`), and `Cache-Control: no-store` (`public, max-age=31536000, immutable` only for hashed static files under `/assets/`, never `sw.js` or `index.html`). `Host` must match an allowed origin's `host[:port]` (case-insensitive, default ports 80/443 equal to absent), else `421`; `POST` and WebSocket upgrades require an allowed `Origin`, else `403`.
+
+| Route | Behavior |
+| --- | --- |
+| `GET`/`HEAD /…` | Static files from `dir` (canonicalized inside `dir`, percent-decoded, `..` and symlinks outside refused). Unknown paths without an extension fall back to `index.html`; with an extension, `404`. |
+| `POST /web/v1/pair` | Body `{"name","model"}`. Open window only (`409 {"err":"not_pairing"}` otherwise); same browser's provisional cookie replaces its pending request; up to 4 pending (`429 {"err":"busy"}`). Replies `200 {"code":"482 913","expires":ms}` and sets `__Host-ii-pair`. |
+| `GET /web/v1/pair` | Long-polls up to 25 s for `{"state":"pending"\|"approved"\|"refused"\|"expired"}`. `approved` issues `__Host-ii-web` (`Max-Age=34560000`) and re-sets `__Host-ii-pair` with `Max-Age=120` so a lost response can be polled again until the session cookie is first used (on `/web/v1/session` or `/web/v1/events`) or the 60 s window ends; `refused`/`expired` clear `__Host-ii-pair`. An approved peer whose session is never used within 60 s is revoked. |
+| `GET /web/v1/session` | `200 {"id":"web:<id>","name","host"}` with a valid `__Host-ii-web` cookie, else `401 {"err":"no_session"}`. |
+| `POST /web/v1/logout` | Revokes the session's peer, closes its sockets (events with `4003` and any media sockets), clears `__Host-ii-web`, replies `204`. |
+| `GET /web/v1/events` | Checks session (`401` before upgrade), `Origin`, and `Sec-WebSocket-Version: 13`, then upgrades to `iilink/1` (no `auth` frame). A newer tab closes the older socket with `4001` (`replaced`); revoking closes with `4003` (`revoked`). |
+| `GET /web/v1/screen` | Media WebSocket matching `/iilink/1/screen` (8 MiB message, 4 MiB frame). Same `Host`/`Origin`/session checks before upgrade; does not count as or replace `/web/v1/events`. First message within 5 s is `{"t":"hello","token":"…"}`, accepted only if the armed slot's `dev` matches the cookie's `web:<id>` (native `/iilink/1/*` sockets refuse `web:` slots). UDP (`udp`/`udpAudio`) and HEVC are never used on web sessions. |
+| `GET /web/v1/camera` | Media WebSocket matching `/iilink/1/camera` (same upgrade checks, limits, and `dev` matching as `/web/v1/screen`). |
+| `GET /web/v1/mic` | Media WebSocket matching `/iilink/1/mic` (same upgrade checks, limits, and `dev` matching as `/web/v1/screen`). |
+
+Web screen flow control: because the helper's TCP terminates at Tailscale Serve, `TCP_NOTSENT_LOWAT` does not see the real network. The client sends `{"t":"got","bytes":N}` on `/web/v1/screen` with the cumulative binary bytes received on that connection (at most every 50 ms; values decreasing or exceeding sent bytes are ignored). The helper pauses video sends when in-flight bytes would exceed `bitrate/8 × 0.3 s` (clamped 128 KiB–4 MiB), always allowing one frame when no video is in flight; audio does not wait for the window and `pong` stays ordered in the video queue. A window blocked for 5 s without a new `got` drops the connection (10 s reconnect grace). Revoke, `POST /web/v1/logout`, and `{"op":"web","a":"stop"}` close that device's media sockets and end its sessions (`screenEnd`/`cameraEnd`/`micEnd` emitted once).
+
+Inbound frames on `/web/v1/events` pass a strict allowlist before reaching the shell (everything else is silently dropped): `cmd` (the 29 contract actions, never `unlockBio` or `modeAction`), `ping`, `sub`/`unsub` (`perf`, `display`, `focus`, `voice`, `clipHistory`), `get` (`apps`, `appIcons`, `timers`, `clipHistory`, `clipThumbs`), `icons`, `pad`, `kbd`, `present`, `draw`, `screen`, `camera`, `mic`, `file` (`share`, `clip`, `wallpaper` only; no `lane`), and `caps`. `send` routes `web:<id>` and `web:*` to web sockets (`*` stays phones only); `sendFile` to `web:<id>` always sends over WebSocket.
+
+| Shell → helper | |
+| --- | --- |
+| `{"op":"web","a":"start","port":47211,"dir":"…","origins":["https://…"]}` | Start listener, update `dir`/`origins` on the same port, or rebind on a new port. |
+| `{"op":"web","a":"stop"}` | Close listener, all web sockets, and any open pairing window. |
+| `{"op":"web","a":"pair"}` / `{"op":"web","a":"pairCancel"}` | Open (5 min) or cancel a web pairing window. |
+| `{"op":"web","a":"approve"\|"refuse","req":"<id>"}` | Approve (closing the window as `paired` and expiring other requests) or refuse one pending request. |
+| `{"op":"web","a":"revoke","id":"web:<id>"}` | Remove a web peer and close its socket with `4003` (`revoked`). |
+
+| Helper → shell | |
+| --- | --- |
+| `{"ev":"web","state":"up","port":N}` / `{"ev":"web","state":"down"}` / `{"ev":"web","state":"error","msg"}` | Listener state (bind errors never exit the helper). |
+| `{"ev":"webPeers","list":[{id,name,model,pairedAt,lastSeen}]}` | At startup (after `pcPeers`) and on every change; `id` prefixed `web:`. |
+| `{"ev":"webPairing","expires":ms}` / `{"ev":"webPairingEnd","reason":"cancel"\|"timeout"\|"paired"}` | |
+| `{"ev":"webRequest","req","name","model","code"}` / `{"ev":"webRequestGone","req"}` | |
+| `{"ev":"webConnected","dev":"web:<id>","name","model"}` / `{"ev":"webDisconnected","dev":"web:<id>"}` | |
 
 ## Routines: the shell's actions for the phone, and the phone's for the shell
 

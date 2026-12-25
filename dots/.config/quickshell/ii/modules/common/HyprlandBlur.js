@@ -85,7 +85,19 @@ function resolveWindowClasses(liquidGlass) {
     return result;
 }
 
-function buildScript(size, options, liquidGlass) {
+// The presets normally come from ~/.config/hypr/hyprland/general.lua. When that file is older,
+// edited or was never installed, load them from here. Only the ii build has ii_commit, so an
+// independent Hyprglass setup is never touched.
+function presetLoader(panelsPath) {
+    if (typeof panelsPath !== "string" || panelsPath === "")
+        return "";
+    const quoted = "\"" + panelsPath.replace(/[\\"]/g, "\\$&").replace(/\n/g, "\\n") + "\"";
+    return "\nif not ii_set_liquid_glass_enabled and hl.plugin and hl.plugin.hyprglass and hl.plugin.hyprglass.ii_commit then"
+        + " if pcall(dofile, " + quoted + ") then hl.plugin.hyprglass.ii_commit() end end";
+}
+
+// surfaceAlpha: { panels, widgets }, how opaque the shell paints them (see fitMask in panels.lua).
+function buildScript(size, options, liquidGlass, panelsPath, surfaceAlpha) {
     const values = configValues(size, options);
     const blurScript = "hl.config({ decoration = { blur = { " + Object.keys(values).map(function(key) {
         return key + " = " + String(values[key]);
@@ -99,14 +111,24 @@ function buildScript(size, options, liquidGlass) {
     const depth = numberInRange(liquidGlass.depth, 0.90, 0, 1, false);
     const dispersion = numberInRange(liquidGlass.dispersion, 0.15, 0, 1, false);
     const splay = numberInRange(liquidGlass.splay, 0.35, 0, 1, false);
+    const edgeLight = numberInRange(liquidGlass.edgeLight, 0.50, 0, 1, false);
+    const panelAlpha = numberInRange(surfaceAlpha ? surfaceAlpha.panels : 1, 1, 0, 1, false);
+    const widgetAlpha = numberInRange(surfaceAlpha ? surfaceAlpha.widgets : 1, 1, 0, 1, false);
+    // Game Mode and Modes routines turn the compositor blur off for a while and the glass, which
+    // costs as much, goes with it. Hyprland is asked when the script runs: every config reload
+    // re-sends it. With blur "off" in Settings that says nothing, so Game Mode's animations do.
+    const activeOption = values.enabled === false ? "animations.enabled" : "decoration.blur.enabled";
+    const active = enabled ? "not hl.get_config or hl.get_config(\"" + activeOption + "\") ~= false" : "false";
     const classes = resolveWindowClasses(liquidGlass);
     const classesLua = "{" + classes.map(function(cls) {
         return "\"" + cls + "\"";
     }).join(", ") + "}";
 
-    return blurScript
-        + "\nif ii_set_liquid_glass_enabled then ii_set_liquid_glass_enabled(" + String(enabled) + ") end"
+    return blurScript + presetLoader(panelsPath)
+        + "\nif ii_set_liquid_glass_enabled then ii_set_liquid_glass_enabled(" + active + ") end"
         + "\nif ii_set_liquid_glass_controls then ii_set_liquid_glass_controls("
-        + [frost, refraction, depth, dispersion, splay].join(", ") + ") end"
+        + [frost, refraction, depth, dispersion, splay, edgeLight].join(", ") + ") end"
+        + "\nif ii_set_liquid_glass_surface_alpha then ii_set_liquid_glass_surface_alpha("
+        + [panelAlpha, widgetAlpha].join(", ") + ") end"
         + "\nif ii_set_liquid_glass_windows then ii_set_liquid_glass_windows(" + classesLua + ") end";
 }

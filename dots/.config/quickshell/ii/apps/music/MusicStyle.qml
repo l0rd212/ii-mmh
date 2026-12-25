@@ -440,7 +440,19 @@ Singleton {
     readonly property int sectionHeadGap: 12
     readonly property int sectionSubSize: 13
     readonly property int cardCoverRadius: 23
-    readonly property real cardCoverRadiusHover: 44 * Appearance.rounding.scale
+    // Cards that keep their rectangle (text on the picture, 16:9): corners open this much on hover.
+    readonly property int hoverRadiusStep: 4
+    // Square covers turn into a shape on hover, one per kind of item.
+    function hoverShape(type: string): string {
+        switch (type) {
+        case "artist": return "Cookie7Sided";
+        case "album": return "Cookie12Sided";
+        case "playlist": return "Clover4Leaf";
+        case "podcast":
+        case "episode": return "Sunny";
+        default: return "Cookie9Sided";
+        }
+    }
     readonly property int cardPlayMargin: 10
     readonly property int quickRowRadius: 18
     readonly property int quickRowPadLeft: 8
@@ -507,6 +519,7 @@ Singleton {
         library:    { title: 92,  right: 440, min: 220 },
         liked:      { title: 96,  right: 340, min: 300, max: 560 },
         history:    { title: 112, right: 400, min: 280 },
+        listenagain:{ title: 104, right: 320, min: 280 },
         uploads:    { title: 112, right: 400, min: 260 },
         playlist:   { title: 96,  right: 410, min: 300 },
         album:      { title: 96,  right: 330, min: 300 },
@@ -533,6 +546,8 @@ Singleton {
     readonly property int playlistSuggestions: 5
     readonly property int artistSongs: 5
     readonly property int radioLimit: 25
+    readonly property int homeSongsShown: 12       // songs of a section that fit on screen
+    readonly property int homeRenewAfter: 120000   // ms
     readonly property int emptyMargin: 40
     readonly property int emptyMaxWidth: 520
     readonly property int moodColumnsWide: 3
@@ -960,6 +975,8 @@ Singleton {
     readonly property int feedChartItems: 12
     readonly property real feedAhead: 2.5        // screens left before the next batch loads
     readonly property int feedTopButtonAfter: 3   // screens scrolled before "Back to top"
+    readonly property int pullDistance: 64        // overshoot that refreshes the home when let go
+    readonly property int pullIndicator: 48
     readonly property int feedPad: 24
     readonly property int feedTitleSize: 40
     readonly property int feedTitleMin: 26
@@ -1057,6 +1074,33 @@ Singleton {
     readonly property color marqueeWell: ColorUtils.mix(root.marqueeBg, "#000000", 0.8)
     readonly property color marqueeWellHover: ColorUtils.mix(root.marqueeBg, "#000000", 0.7)
     readonly property color marqueeWellActive: ColorUtils.mix(root.marqueeBg, "#000000", 0.6)
+    // Relief Now Playing: one pair of theme colours, dark glass over the map, three font faces.
+    readonly property color reliefBase: Qt.rgba(root.colPrimaryContainer.r, root.colPrimaryContainer.g, root.colPrimaryContainer.b, 1)
+    readonly property color reliefInk: Qt.rgba(root.colOnPrimaryContainer.r, root.colOnPrimaryContainer.g, root.colOnPrimaryContainer.b, 1)
+    readonly property color reliefGlass: { const c = ColorUtils.mix(root.reliefBase, "#000000", 0.72); return Qt.rgba(c.r, c.g, c.b, 0.8); }
+    // Without the blur behind it (the recommendations under the queue) the glass is denser.
+    readonly property color reliefGlassFlat: Qt.rgba(root.reliefGlass.r, root.reliefGlass.g, root.reliefGlass.b, 0.9)
+    readonly property color reliefHover: Qt.rgba(root.reliefInk.r, root.reliefInk.g, root.reliefInk.b, 0.1)
+    readonly property color reliefPress: Qt.rgba(root.reliefInk.r, root.reliefInk.g, root.reliefInk.b, 0.18)
+    readonly property color reliefRail: ColorUtils.mix(root.reliefInk, root.reliefBase, 0.42)
+    readonly property var axesReliefTitle: ({ "wght": 880, "wdth": 108, "ROND": 100, "opsz": 144 })
+    readonly property var axesReliefVerse: ({ "wght": 880, "wdth": 112, "ROND": 100, "opsz": 144 })
+    readonly property var axesReliefText: ({ "wght": 720, "wdth": 104, "ROND": 100, "opsz": 144 })
+    readonly property int reliefMove: 600              // the island slides, a panel opens
+    readonly property int reliefTick: 33               // 30 frames a second
+    readonly property real reliefMapScale: 0.75        // resolution of the map: whole, it took 5 ms of GPU a frame at 1080p
+    readonly property int reliefPanel: 644
+    // How the map hears: the pulse is the weight of the bass and moves slowly; a hit is a sudden
+    // rise, measured against the song's own hits, so a quiet song beats as much as a loud one.
+    readonly property real reliefSpeed: 0.08
+    readonly property real reliefLevelBoost: 3
+    readonly property real reliefBeatBoost: 14
+    readonly property int reliefBassBands: 6
+    readonly property real reliefAttack: 0.35
+    readonly property real reliefRelease: 0.07
+    readonly property real reliefHitAttack: 0.75       // of the way to the hit in one step
+    readonly property real reliefHitDecay: 0.82        // a step, about 0.12 s to half
+    readonly property real reliefSwellSpeed: 0.1       // cover radii a step, the swell a hit sends out
     readonly property real textCaptionTracking: 1.2
     readonly property int textCaptionSize: 12
     readonly property int textCaptionLineHeight: 16
@@ -1115,6 +1159,9 @@ Singleton {
     readonly property QtObject motionSmall: Appearance.animation.elementMoveSmall
     readonly property QtObject motionEnter: Appearance.animation.elementMoveEnter
     readonly property QtObject motionExit: Appearance.animation.elementMoveExit
+    // Side panel of Now playing: the page makes room for it, so it eases at both ends.
+    readonly property QtObject motionResize: Appearance.animation.elementResize
+    readonly property int panelDuration: Math.round(motionResize.duration * 1.4)
 
     function normalizeImageUrl(url: string): string {
         const u = (url || "").trim();

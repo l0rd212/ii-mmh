@@ -13,6 +13,8 @@ import qs.modules.common
 import qs.modules.common.widgets
 import Qt5Compat.GraphicalEffects
 import "modules/settings"
+// Opened by address by the pages: stock Quickshell finds what these folders use only if they are imported.
+import "modules/settings/configs/sections" as SectionFiles
 
 Item {
     id: root
@@ -962,9 +964,14 @@ Item {
             Item { // Content container
                 id: contentViewport
                 readonly property bool opaqueBackground: Appearance.colors.colLayer0.a >= 1
+                // Let a page paint into the side gutters without moving its
+                // controls or losing the vertical clip during navigation.
+                readonly property real bleed: Math.min(root.contentPadding, pageLoader.item?.horizontalBleed ?? 0)
 
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.leftMargin: -bleed
+                Layout.rightMargin: -bleed
                 clip: true
                 layer.enabled: !opaqueBackground
                 layer.effect: OpacityMask {
@@ -977,7 +984,8 @@ Item {
 
                 Loader {
                     id: pageLoader
-                    width: parent.width
+                    x: contentViewport.bleed
+                    width: parent.width - 2 * x
                     height: parent.height
                     // Compile during the press, without instantiating services
                     // or controls. Only one pending component is retained.

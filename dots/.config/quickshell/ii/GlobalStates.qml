@@ -311,7 +311,7 @@ Singleton {
     function openCalendarDashboard(fn = "openDashboard", arg = ""): void {
         if (!(Config.options?.calendarApp?.enable ?? true))
             return;
-        const functions = { openDashboard: "", openSpace: "space:", openTask: "task:", openHabit: "habit:" };
+        const functions = { openDashboard: "", openSpace: "space:", openTask: "task:", openHabit: "habit:", openDates: "dates:" };
         const cleanFn = Object.prototype.hasOwnProperty.call(functions, fn) ? fn : "openDashboard";
         const cleanArg = String(arg ?? "").trim();
         const target = cleanFn === "openDashboard" ? (cleanArg || "overview") : functions[cleanFn] + cleanArg;
@@ -480,6 +480,80 @@ Singleton {
         Quickshell.execDetached([
             "bash", "-c",
             "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call calculator quit >/dev/null 2>&1 || qs -c ii ipc call calculatorApp open >/dev/null 2>&1",
+            "--", entry
+        ]);
+    }
+
+    /// Standalone ii Programs app (apps/programs.qml). Runs in its own qs -p process so closing it
+    /// returns 100% of its memory to the OS. With a desktop id it opens on that program's
+    /// uninstall sheet, where the removal still has to be confirmed.
+    function openProgramsApp(desktopId = ""): void {
+        if (!(Config.options?.programsApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/programs.qml");
+        const id = String(desktopId ?? "");
+        // Pass only encoded data through the compositor's command string.
+        const encoded = encodeURIComponent(id).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16));
+        const floating = Config.options?.programsApp?.openFloating ?? true;
+        const plain = "II_PROGRAMS_UNINSTALL=\"$2\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center] env II_PROGRAMS_UNINSTALL=$2 qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center] env II_PROGRAMS_UNINSTALL=$2 qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || " + plain
+            : plain;
+        const reuse = id.length > 0 ? "ipc call programs uninstall \"$3\"" : "ipc call programs open";
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" " + reuse + " >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, encoded, id
+        ]);
+    }
+
+    function closeProgramsApp(): void {
+        Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/programs.qml"), "ipc", "call", "programs", "quit"]);
+    }
+
+    function toggleProgramsApp(): void {
+        if (!(Config.options?.programsApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/programs.qml");
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call programs quit >/dev/null 2>&1 || qs -c ii ipc call programsApp open >/dev/null 2>&1",
+            "--", entry
+        ]);
+    }
+
+    /// Standalone ii System Monitor (apps/monitor.qml). Runs in its own qs -p process so closing it
+    /// returns 100% of its memory to the OS and stops its readings. `page` is one of its pages:
+    /// home, proc, cpu, mem, gpu, npu, disk, net, bat, hw, sys.
+    function openMonitorApp(page = ""): void {
+        if (!(Config.options?.monitorApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/monitor.qml");
+        const id = /^[a-z]+$/.test(String(page ?? "")) ? String(page) : "";
+        const floating = Config.options?.monitorApp?.openFloating ?? true;
+        const plain = "II_MONITOR_PAGE=\"$2\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center] env II_MONITOR_PAGE=$2 qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center] env II_MONITOR_PAGE=$2 qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || " + plain
+            : plain;
+        const reuse = id.length > 0 ? "ipc call monitor page \"$2\"" : "ipc call monitor open";
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" " + reuse + " >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, id
+        ]);
+    }
+
+    function closeMonitorApp(): void {
+        Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/monitor.qml"), "ipc", "call", "monitor", "quit"]);
+    }
+
+    function toggleMonitorApp(): void {
+        if (!(Config.options?.monitorApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/monitor.qml");
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call monitor quit >/dev/null 2>&1 || qs -c ii ipc call monitorApp open >/dev/null 2>&1",
             "--", entry
         ]);
     }
@@ -1305,14 +1379,22 @@ Singleton {
     // or not: the top layer paints that tray as part of the wrapped frame.
     // `concave` is the radius of the full-width rounded style's inward corners, which the
     // top layer draws at the ends of that tray.
-    function setDockInset(screenName, side, thickness, reserved, shown, concave) {
+    function setDockInset(screenName, side, thickness, reserved, shown, concave, revealed, blurExtent) {
         if (!screenName)
             return;
         const next = Object.assign({}, root.dockInsets);
         if (!side || !(thickness > 0))
             delete next[screenName];
         else
-            next[screenName] = { "side": side, "thickness": thickness, "reserved": reserved > 0 ? reserved : 0, "shown": shown > 0 ? shown : 0, "concave": concave > 0 ? concave : 0 };
+            next[screenName] = {
+                "side": side,
+                "thickness": thickness,
+                "reserved": reserved > 0 ? reserved : 0,
+                "shown": shown > 0 ? shown : 0,
+                "concave": concave > 0 ? concave : 0,
+                "revealed": !!revealed,
+                "blurExtent": blurExtent > 0 ? blurExtent : thickness
+            };
         root.dockInsets = next;
     }
 
@@ -2172,7 +2254,18 @@ Singleton {
 
     /// The mirror session the dock widget drives: scrcpy running either as a
     /// normal window or launched through KDE Connect's lifecycle.
-    readonly property bool phoneMirrorRunning: PhoneScrcpyService.mirrorRunning || KdeConnectService.scrcpyRunning
+    // Read only once the shell exists. Qt gives up on creating a component 10 levels
+    // deep ("Component creation is recursing") and leaves that singleton without its
+    // functions; read here at creation, the phone services sat at the end of
+    // Config > Appearance > BarInteraction > GlobalStates and used the rest of it up.
+    readonly property bool phoneMirrorRunning: root._phoneServicesWanted
+        && (PhoneScrcpyService.mirrorRunning || KdeConnectService.scrcpyRunning)
+    property bool _phoneServicesWanted: false
+    Timer {
+        interval: 0
+        running: true
+        onTriggered: root._phoneServicesWanted = true
+    }
 
     IpcHandler {
         target: "pickColor"
@@ -2917,6 +3010,78 @@ Singleton {
         name: "calculatorAppToggle"
         description: "Toggles the standalone ii Calculator app"
         onPressed: root.toggleCalculatorApp()
+    }
+
+    IpcHandler {
+        target: "programsApp"
+
+        function open(): void {
+            root.openProgramsApp("");
+        }
+
+        function uninstall(desktopId: string): void {
+            root.openProgramsApp(desktopId);
+        }
+
+        function close(): void {
+            root.closeProgramsApp();
+        }
+
+        function quit(): void {
+            root.closeProgramsApp();
+        }
+
+        function toggle(): void {
+            root.toggleProgramsApp();
+        }
+    }
+
+    GlobalShortcut {
+        name: "programsAppOpen"
+        description: "Opens the standalone ii Programs app"
+        onPressed: root.openProgramsApp("")
+    }
+
+    GlobalShortcut {
+        name: "programsAppToggle"
+        description: "Toggles the standalone ii Programs app"
+        onPressed: root.toggleProgramsApp()
+    }
+
+    IpcHandler {
+        target: "monitorApp"
+
+        function open(): void {
+            root.openMonitorApp("");
+        }
+
+        function openPage(page: string): void {
+            root.openMonitorApp(page);
+        }
+
+        function close(): void {
+            root.closeMonitorApp();
+        }
+
+        function quit(): void {
+            root.closeMonitorApp();
+        }
+
+        function toggle(): void {
+            root.toggleMonitorApp();
+        }
+    }
+
+    GlobalShortcut {
+        name: "monitorAppOpen"
+        description: "Opens the standalone ii System Monitor app"
+        onPressed: root.openMonitorApp("")
+    }
+
+    GlobalShortcut {
+        name: "monitorAppToggle"
+        description: "Toggles the standalone ii System Monitor app"
+        onPressed: root.toggleMonitorApp()
     }
 
     IpcHandler {

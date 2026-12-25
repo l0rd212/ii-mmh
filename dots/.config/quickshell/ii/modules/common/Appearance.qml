@@ -358,7 +358,11 @@ Singleton {
     readonly property string _liquidGlassClassesKey: (Config.options.appearance.liquidGlass?.windowClasses ?? []).join(",")
     readonly property string blurConfigScript: {
         void root._liquidGlassClassesKey;
-        return HyprlandBlur.buildScript(root.blurSize, Config.options.appearance.blur, Config.options.appearance.liquidGlass);
+        return HyprlandBlur.buildScript(root.blurSize, Config.options.appearance.blur, Config.options.appearance.liquidGlass,
+            FileUtils.trimFileProtocol(Quickshell.shellPath("integrations/hyprglass/panels.lua")),
+            // The faintest layer a panel paints decides where its glass may start: the body,
+            // or the cards alone on panels without one (transparent bar).
+            { panels: 1 - Math.max(root.backgroundTransparency, root.contentTransparency), widgets: root.widgetBackgroundAlpha });
     }
     onBlurConfigScriptChanged: root.scheduleBlurUpdate()
     property bool _liquidGlassAutoloaded: false
@@ -379,8 +383,14 @@ Singleton {
     readonly property bool compositorBlurOff: root.compositorBlurMode === "off"
     onCompositorBlurOffChanged: {
         if (Config.ready && !root.compositorBlurOff && !root._isSettingsApp)
-            Quickshell.execDetached(["sh", "-c", "hyprctl getoption animations:enabled -j | grep -qE '\"(int|bool)\": *(0|false)' "
-                + "|| hyprctl eval 'hl.config({ decoration = { blur = { enabled = true } } })'"]);
+            compositorBlurRestoreProcess.running = true;
+    }
+    Process {
+        id: compositorBlurRestoreProcess
+        command: ["sh", "-c", "hyprctl getoption animations:enabled -j | grep -qE '\"(int|bool)\": *(0|false)' "
+            + "|| hyprctl eval 'hl.config({ decoration = { blur = { enabled = true } } })'"]
+        // Liquid Glass follows blur.enabled, and the update for the mode change may have run first.
+        onExited: root.scheduleBlurUpdate()
     }
     onCompositorBlurModeChanged: root.pushHyprlandLayerRules()
     readonly property bool opaqueWindows: Config.options.appearance.blur?.opaqueWindows ?? false
@@ -724,6 +734,8 @@ Singleton {
         target: HyprlandConfig
         function onReloaded() {
             root.applyHyprlandBorder();
+            // Not left to the cooldown: a reload brings the glass back, also over a game.
+            root.scheduleBlurUpdate();
             if (root._isApplyingRules) {
                 root._rulesReapplyPending = true;
                 return;

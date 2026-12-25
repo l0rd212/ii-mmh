@@ -1222,7 +1222,7 @@ Singleton {
     //
     // Bump `currentConfigVersion` and add a matching block to `migrateRaw()`
     // whenever an existing key changes type or meaning.
-    readonly property int currentConfigVersion: 35
+    readonly property int currentConfigVersion: 36
     // Defaults have to be captured before the file lands, because deserializing
     // is what destroys them. FileView loads asynchronously, so at component
     // completion the adapter still holds nothing but the QML defaults.
@@ -2031,6 +2031,23 @@ Singleton {
             }
         }
 
+        // v35 -> v36: the three early visualizer styles are Neural variants.
+        // A numeric "length" makes isArrayLike() mistake this block for a list.
+        if (from < 36 && raw.bar && typeof raw.bar === "object" && !Array.isArray(raw.bar)) {
+            const style = raw.bar.styles?.audioVisualizer;
+            if (style === "neuralWave" || style === "neuralDots") {
+                raw.bar.styles.audioVisualizer = "neural";
+                if (!raw.bar.audioVisualizer || typeof raw.bar.audioVisualizer !== "object" || Array.isArray(raw.bar.audioVisualizer))
+                    raw.bar.audioVisualizer = {};
+                raw.bar.audioVisualizer.neuralVariant = style === "neuralWave" ? "wave" : "dots";
+            }
+            const visualizer = raw.bar.audioVisualizer;
+            if (visualizer && typeof visualizer === "object" && !Array.isArray(visualizer) && visualizer.length !== undefined) {
+                visualizer.lengthPx = visualizer.lengthPx ?? visualizer.length;
+                delete visualizer.length;
+            }
+        }
+
         raw.configVersion = root.currentConfigVersion;
         console.log(`[Config] Migrated config schema ${from} -> ${root.currentConfigVersion}`);
         return true;
@@ -2152,6 +2169,7 @@ Singleton {
             "phone.webcam.resolution": ["640x480", "1280x720", "1920x1080"],
             "phone.webcam.rotateDegrees": [0, 90, 180, 270],
             "phone.webcam.connection": ["wifi", "usb"],
+            "iiTools.web.mode": ["local", "tailscale"],
             "phone.scrcpy.wireless.codec": ["auto", "h265", "h264"],
             "appearance.fakeScreenRounding": [0, 1, 2, 3, 4],
             "appearance.qrStyle": ["pixel", "blob", "classic"],
@@ -2161,6 +2179,8 @@ Singleton {
             "background.mediaMode.syllable.textHighlightStyle": [0, 1],
             "bar.cornerStyle": [0, 1, 2, 3],
             "bar.barGroupStyle": [0, 1, 2],
+            "bar.styles.audioVisualizer": ["default", "neural"],
+            "bar.audioVisualizer.neuralVariant": ["bars", "wave", "dots"],
             "bar.barBackgroundStyle": [0, 1, 2, 3],
             "dock.dockStyle": ["floating", "islands", "hug", "dynamic_island", "transparent", "full_width", "full_width_concave"],
             "bar.mediaPlayer.popupStyle": ["default", "expressive", "android"],
@@ -3255,6 +3275,23 @@ Singleton {
                 property JsonObject vitals: JsonObject {
                     property bool enable: false
                 }
+                // iPhone and iPad web app, over HTTPS on the home network with this PC's own
+                // certificate, or through Tailscale Serve.
+                property JsonObject web: JsonObject {
+                    property bool enable: false
+                    // Allow unlocking this PC from the web app by sending the PC's
+                    // password over the encrypted connection.
+                    property bool unlock: false
+                    // "local": https://<name>.local, same network, a certificate to install once.
+                    // "tailscale": the PC's tailnet address, from anywhere.
+                    property string mode: "local"
+                    // What this PC is called there; the app is tied to it once installed.
+                    property string name: ""
+                    // HTTPS in local mode; plain HTTP on the loopback behind Tailscale.
+                    property int port: 47211
+                    // The certificate guide (HTTP), up only while pairing in local mode.
+                    property int setupPort: 47212
+                }
             }
 
             property JsonObject localsend: JsonObject {
@@ -3543,6 +3580,7 @@ Singleton {
                     property real depth: 0.90
                     property real dispersion: 0.15
                     property real splay: 0.35
+                    property real edgeLight: 0.5
                     property bool applyToShellApps: true
                     property list<string> windowClasses: []
                 }
@@ -4364,6 +4402,26 @@ Singleton {
                         property bool textShadow: true
                         property bool heavyTop: true
                     }
+                    property JsonObject clock_neural: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool useSchemeBackground: false
+                        property bool showDate: true
+                        property bool showSeconds: false
+                    }
+                    property JsonObject clock_neural_tall: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool useSchemeBackground: false
+                        property bool showDate: true
+                        property bool showSeconds: false
+                    }
                     property JsonObject clock_numeral: JsonObject {
                         property bool enable: false
                         property string placementStrategy: "free"
@@ -4563,6 +4621,24 @@ Singleton {
                         property real y: 200
                         property bool expressiveColors: true
                     }
+                    property JsonObject weather_neural: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool useSchemeBackground: false
+                        property bool showCity: true
+                    }
+                    property JsonObject weather_neural_square: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool useSchemeBackground: false
+                        property bool showCity: true
+                    }
                     property JsonObject weather_monolith: JsonObject {
                         property bool enable: false
                         property string placementStrategy: "free"
@@ -4696,6 +4772,7 @@ Singleton {
                         property real x: 200
                         property real y: 200
                         property int widgetSize: 100
+                        // Legacy: moved once to special-dates.json (services/SpecialDates).
                         property list<var> events: []
                     }
                     property JsonObject people_favorites: JsonObject {
@@ -4790,6 +4867,24 @@ Singleton {
                         property int widgetSize: 100
                         property bool showShape: true
                         property bool showWeekNumber: true
+                    }
+                    property JsonObject calendar_neural: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool useSchemeBackground: false
+                        property bool showEvents: true
+                    }
+                    property JsonObject calendar_neural_square: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool useSchemeBackground: false
+                        property bool showEvents: true
                     }
                     property JsonObject calendar_date_banner: JsonObject {
                         property bool enable: false
@@ -5032,6 +5127,46 @@ Singleton {
                         property string artShape: "Puffy"
                         property bool accentTitle: true
                         property bool showPlayLabel: true
+                    }
+                    property JsonObject media_neural_fade: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool dynamicAlbumColors: false
+                    }
+                    property JsonObject media_neural: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool dynamicAlbumColors: false
+                        property bool showPlayerChip: true
+                        property bool showTimes: true
+                    }
+                    property JsonObject media_neural_tall: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool dynamicAlbumColors: false
+                        property bool useSchemeBackground: false
+                        property bool showPlayerChip: true
+                        property bool showTimes: true
+                    }
+                    property JsonObject media_neural_square: JsonObject {
+                        property bool enable: false
+                        property string placementStrategy: "free"
+                        property real x: 200
+                        property real y: 200
+                        property int widgetSize: 100
+                        property bool dynamicAlbumColors: false
+                        property bool useSchemeBackground: false
+                        property bool showPlayerChip: true
+                        property bool showTimes: true
                     }
                     property JsonObject media_deck: JsonObject {
                         property bool enable: false
@@ -5756,6 +5891,10 @@ Singleton {
                         property string side: "right"
                         property int notchHeight: 36
                     }
+                    // The next calendar event, as a bubble (only while bubbles are on).
+                    property JsonObject event: JsonObject {
+                        property bool enable: true
+                    }
                     // A phone connected over Bluetooth, as a bubble (only while bubbles are on).
                     property JsonObject btPhone: JsonObject {
                         property bool enable: true
@@ -5841,6 +5980,7 @@ Singleton {
                     property string activeWindow: "default"
                     property string clock: "expressive" // default, material, expressive, neural, relief
                     property string media: "default" // default | expressive | neural | ring | tonal
+                    property string audioVisualizer: "neural" // default | neural
                     property string notification: "default" // notifications_button: default | expressive
                     property string utilButtons: "expressive" // default | expressive | segments | sculpt
                     property string workspaces: "default" // default | minimal | expressive | dock | index
@@ -5925,6 +6065,12 @@ Singleton {
                     // workspace change arrives while the island already shows something,
                     // it moves out into the bubble instead of taking the island over.
                     property bool auxiliaryBubble: true
+                    property string bubbleStyle: "classic" // "classic": each on its own; "stacked": a liquid pile a side
+                    property int bubbleStackSize: 4 // Most bubbles drawn per pile, the counter included
+                    property bool bubbleStackFan: true // Hovering a pile spreads it
+                    property bool bubbleNews: true // A bubble with news comes to the front and says it
+                    property bool timerAtHand: false // The timer bubble stays with nothing counting, to start one from
+                    property int bubbleLiquidity: 100 // Percent: how much a pile stretches, wobbles and clings
                     // The wallpaper picker opens inside the island - one row of
                     // wallpapers with the path above and the toolbars below - instead of
                     // the full-screen selector. Off gives back the standalone selector.
@@ -6003,6 +6149,8 @@ Singleton {
                     // The next reminder within the hour beside the clock. On by default,
                     // unlike the other glances: it is only there in the hour before one.
                     property bool disableReminderSoon: false
+                    // The next calendar event from 15 min before it starts, as an auxiliary bubble.
+                    property bool disableEvent: false
                     property bool disableSongRec: false
                     // Live games of the teams in the bar's sports team filter.
                     property bool disableSports: false
@@ -6046,6 +6194,13 @@ Singleton {
                 property bool enableVolumeScroll: true
                 property bool enableBrightnessScroll: true
                 property bool sidebarClickOpen: true
+
+                property JsonObject audioVisualizer: JsonObject {
+                    property string neuralVariant: "bars" // bars | wave | dots
+                    property int lengthPx: 136
+                    property int sensitivity: 100
+                    property bool hideWhenIdle: false
+                }
 
                 property JsonObject mediaPlayer: JsonObject {
                     property string colorMode: "primary"
@@ -6462,6 +6617,8 @@ Singleton {
                 // Notifications button: the pill's palette while something is unread.
                 property JsonObject notificationButton: JsonObject {
                     property string colorMode: "secondaryContainer"
+                    property bool recentIcons: false // Glyphs of the apps that notified last instead of the bell
+                    property int recentCount: 3
                 }
                 property JsonObject policies: JsonObject {
                     property string colorMode: "primary"
@@ -6555,6 +6712,11 @@ Singleton {
                         // Contact birthdays are a read-only projection; they
                         // never create or mutate khal events.
                         property bool enable: false
+                    }
+                    property JsonObject bedtimeBand: JsonObject {
+                        // The Calendar app shades wind-down and the night on
+                        // the timeline, on the evenings bedtime applies to.
+                        property bool enable: true
                     }
                     property JsonObject googleColors: JsonObject {
                         // Per-event colour exists only in the Google Calendar API
@@ -6701,6 +6863,8 @@ Singleton {
                 property string dockStyle: "floating"
                 property bool islandsStyle: false
                 property real islandSpacing: 8
+                property bool gradientBlur: false
+                property bool edgeShadow: false
                 property bool enableAppGroups: true
                 // Fold the least recently used apps into one ephemeral group when the tray runs out of room.
                 property bool autoOverflowGroup: true
@@ -6823,6 +6987,8 @@ Singleton {
                 }
                 property string livePreviewAppId: ""
                 property int livePreviewSlots: 2
+                // The part of each app's window the dock shows: { appId, x, y, zoom }
+                property list<var> livePreviewFrames: []
                 property bool livePreviewPaintCursor: false
                 property string livePreviewCaptureMode: "visible"
                 property bool livePreviewFollowActiveWindow: true
@@ -6833,6 +6999,10 @@ Singleton {
                 property bool showTrashButton: false
                 property bool showNotificationBadges: true
                 property bool switchPresetsOnScroll: true
+                // Over an app with two or more windows, before presets get the scroll
+                property bool scrollCyclesWindows: true
+                // Icons come up one by one with the dock
+                property bool revealCascade: true
                 // Feedback on an icon: "none", "bounce", "hop", "pulse", "wiggle", "ripple"
                 property string launchAnimation: "bounce"
                 property string notificationAnimation: "bounce"
@@ -7221,6 +7391,14 @@ Singleton {
                     property bool enable: false
                     property string name: "" // Name of the monitor to show notifications on, like "eDP-1". Find out with 'hyprctl monitors' command
                 }
+                property JsonObject importance: JsonObject {
+                    property bool enable: true
+                    property list<string> priorityApps: []
+                    property list<string> generalApps: []
+                    property list<string> silentApps: []
+                    property list<string> dndBypassApps: []
+                    property bool logClassification: false
+                }
             }
 
             property JsonObject oledSaver: JsonObject {
@@ -7429,6 +7607,8 @@ Singleton {
                 property string vitals: ""
                 property string weather: ""
                 property string calculator: ""
+                property string programs: ""
+                property string monitor: ""
             }
 
             property JsonObject fileManagerApp: JsonObject {
@@ -7533,6 +7713,20 @@ Singleton {
                 /// change colour when the wallpaper does.
                 property string boardLight: "#f7f6f2"
                 property string boardDark: "#1f2124"
+            }
+
+            // Standalone ii Programs (apps/programs.qml): installed programs and uninstalling them.
+            property JsonObject programsApp: JsonObject {
+                property bool enable: true
+                property bool openFloating: true
+            }
+
+            // Standalone ii System Monitor (apps/monitor.qml). `history` keeps one line of readings a
+            // minute while the app is closed, for its 1 h and 24 h charts and its heavy load warning.
+            property JsonObject monitorApp: JsonObject {
+                property bool enable: true
+                property bool openFloating: true
+                property bool history: true
             }
 
             // Standalone ii Calculator (apps/calculator.qml).
@@ -9252,3 +9446,4 @@ Singleton {
         }
     }
 }
+// x

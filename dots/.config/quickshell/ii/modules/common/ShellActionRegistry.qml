@@ -37,6 +37,8 @@ Singleton {
             camera: ["camera", "câmera", "webcam", "photo", "foto", "capture", "capturar", "video", "vídeo", "record", "gravar", "selfie"],
             filemanager: ["file manager", "files", "arquivos", "gerenciador de arquivos", "explorer", "explorador", "folders", "pastas", "directories", "diretorios"],
             calculator: ["calculator", "calculadora", "calc", "math", "convert", "units", "conversor"],
+            programs: ["programs", "programas", "installed apps", "apps instalados", "uninstall", "desinstalar", "remove app", "remover", "packages", "pacotes"],
+            monitor: ["system monitor", "monitor do sistema", "task manager", "gerenciador de tarefas", "processes", "processos", "cpu", "processor", "processador", "memory", "memória", "ram", "gpu", "npu", "disk", "disco", "network usage", "uso de rede", "battery", "bateria", "resources", "recursos", "hardware", "fastfetch", "neofetch", "services", "serviços", "startup", "inicialização", "htop", "btop"],
             weather: ["weather", "clima", "tempo", "previsao", "previsão", "forecast", "chuva", "rain", "air quality", "qualidade do ar"]
         };
         return base.concat(extras[action.id] ?? []);
@@ -56,7 +58,19 @@ Singleton {
             searchable: true,
             enabled: () => true
         },
-        { id: "clock", name: "Clock", icon: "alarm", category: "shell", searchable: true, enabled: () => Config.options.clockApp?.enable ?? true },
+        {
+            id: "clock",
+            name: "Clock",
+            icon: "alarm",
+            customLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-clock.png`,
+            customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-clock.svg")}`,
+            customMonoLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-clock-mono.png`,
+            customMonoLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-clock-symbolic.svg")}`,
+            customIiPackLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-clock-iipack.png`,
+            category: "shell",
+            searchable: true,
+            enabled: () => Config.options.clockApp?.enable ?? true
+        },
         { id: "easyEffects", name: "EasyEffects", icon: "graphic_eq", category: "shell", searchable: true, enabled: () => Config.options.easyEffects?.appEnable ?? true },
         {
             id: "email",
@@ -164,11 +178,49 @@ Singleton {
             searchable: true,
             enabled: () => Config.options.calculatorApp?.enable ?? true
         },
-        { id: "weather", name: "Weather", icon: "partly_cloudy_day", category: "shell", searchable: true, enabled: () => Config.options.weatherApp?.enable ?? true }
+        {
+            id: "programs",
+            name: "Programs",
+            icon: "apps",
+            customLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-programs.png`,
+            customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-programs.svg")}`,
+            customMonoLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-programs-mono.png`,
+            customMonoLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-programs-symbolic.svg")}`,
+            customIiPackLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-programs-iipack.png`,
+            category: "shell",
+            searchable: true,
+            enabled: () => Config.options.programsApp?.enable ?? true
+        },
+        {
+            id: "monitor",
+            name: "System Monitor",
+            icon: "monitoring",
+            customLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-monitor.png`,
+            customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-monitor.svg")}`,
+            customMonoLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-monitor-mono.png`,
+            customMonoLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-monitor-symbolic.svg")}`,
+            customIiPackLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-monitor-iipack.png`,
+            category: "shell",
+            searchable: true,
+            enabled: () => Config.options.monitorApp?.enable ?? true
+        },
+        {
+            id: "weather",
+            name: "Weather",
+            icon: "partly_cloudy_day",
+            customLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-weather.png`,
+            customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-weather.svg")}`,
+            customMonoLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-weather-mono.png`,
+            customMonoLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-weather-symbolic.svg")}`,
+            customIiPackLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-weather-iipack.png`,
+            category: "shell",
+            searchable: true,
+            enabled: () => Config.options.weatherApp?.enable ?? true
+        }
     ]
 
     /// The shell's own windowed apps. Search lists them as apps rather than as actions.
-    readonly property var appIds: ["notes", "clock", "easyEffects", "usage", "modes", "email", "calendar", "gallery", "camera", "music", "filemanager", "texteditor", "vitals", "weather", "calculator"]
+    readonly property var appIds: ["notes", "clock", "easyEffects", "usage", "modes", "email", "calendar", "gallery", "camera", "music", "filemanager", "texteditor", "vitals", "weather", "calculator", "programs", "monitor"]
 
     function themedLogos(actionId) {
         const url = Config.appIconUrl(actionId);
@@ -242,6 +294,14 @@ Singleton {
         }
         if (actionId === "calculator") {
             GlobalStates.openCalculatorApp("");
+            return;
+        }
+        if (actionId === "programs") {
+            GlobalStates.openProgramsApp("");
+            return;
+        }
+        if (actionId === "monitor") {
+            GlobalStates.openMonitorApp("");
             return;
         }
 
