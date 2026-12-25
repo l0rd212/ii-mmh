@@ -32,7 +32,7 @@ Item {
     // Super + Y is bound in the Hyprland config, which the shell's update never touches
     property bool modesKeybindFound: true
     property bool galleryIsDefaultViewer: false
-    property bool galleryDefaultBusy: false
+    property bool galleryIsDefaultVideo: false
     property bool textEditorIsDefaultMarkdown: false
     property bool textEditorShowInLauncher: false
     property bool textEditorDefaultBusy: false
@@ -109,12 +109,12 @@ Item {
         }
     }
 
-    function toggleGalleryDefaultViewer() {
+    function toggleGalleryDefaultViewer(video) {
         if (galleryDefaultProc.running)
             return;
-        overlaysConfigRoot.galleryDefaultBusy = true;
+        const current = video ? galleryIsDefaultVideo : galleryIsDefaultViewer;
         galleryDefaultProc.command = ["bash", overlaysConfigRoot.galleryDefaultScript,
-            overlaysConfigRoot.galleryIsDefaultViewer ? "disable" : "enable"];
+            current ? "disable" : "enable", video ? "video" : "image"];
         galleryDefaultProc.running = true;
     }
 
@@ -124,15 +124,15 @@ Item {
         command: ["bash", overlaysConfigRoot.galleryDefaultScript, "status"]
         stdout: StdioCollector {
             onStreamFinished: {
-                overlaysConfigRoot.galleryDefaultBusy = false;
                 try {
                     const res = JSON.parse(this.text || "{}");
                     if (typeof res.isDefault === "boolean")
                         overlaysConfigRoot.galleryIsDefaultViewer = res.isDefault;
+                    if (typeof res.isDefaultVideo === "boolean")
+                        overlaysConfigRoot.galleryIsDefaultVideo = res.isDefaultVideo;
                 } catch (e) {}
             }
         }
-        onExited: overlaysConfigRoot.galleryDefaultBusy = false
     }
 
     function toggleTextEditorDefaultMarkdown() {
@@ -682,21 +682,34 @@ Item {
                 }
 
                 ColorsChip {
-                    symbol: overlaysConfigRoot.galleryIsDefaultViewer ? "verified" : "photo_library"
-                    label: overlaysConfigRoot.galleryDefaultBusy
-                        ? Translation.tr("Updating…")
-                        : (overlaysConfigRoot.galleryIsDefaultViewer
-                            ? Translation.tr("Default viewer")
-                            : Translation.tr("Set as default"))
+                    enabled: !galleryDefaultProc.running
+                    symbol: "photo_library"
+                    label: galleryCard.width < 360 ? Translation.tr("Photos") : Translation.tr("Default for photos")
                     chosen: overlaysConfigRoot.galleryIsDefaultViewer
                     colContent: galleryCard.colOnPlate
                     colChosen: galleryCard.colStrong
                     colOnChosen: galleryCard.colOnStrong
-                    onClicked: overlaysConfigRoot.toggleGalleryDefaultViewer()
+                    onClicked: overlaysConfigRoot.toggleGalleryDefaultViewer(false)
                     StyledToolTip {
                         text: overlaysConfigRoot.galleryIsDefaultViewer
                             ? Translation.tr("Gallery is your default Linux photo viewer. Click to restore your previous viewer.")
                             : Translation.tr("One-click setup to make Gallery your default Linux photo viewer in file managers.")
+                    }
+                }
+
+                ColorsChip {
+                    enabled: !galleryDefaultProc.running
+                    symbol: "movie"
+                    label: galleryCard.width < 360 ? Translation.tr("Videos") : Translation.tr("Default for videos")
+                    chosen: overlaysConfigRoot.galleryIsDefaultVideo
+                    colContent: galleryCard.colOnPlate
+                    colChosen: galleryCard.colStrong
+                    colOnChosen: galleryCard.colOnStrong
+                    onClicked: overlaysConfigRoot.toggleGalleryDefaultViewer(true)
+                    StyledToolTip {
+                        text: overlaysConfigRoot.galleryIsDefaultVideo
+                            ? Translation.tr("Restore your previous video player")
+                            : Translation.tr("Set Gallery as your default video player")
                     }
                 }
             }
@@ -1228,6 +1241,30 @@ Item {
                     }
                     StyledToolTip {
                         text: Translation.tr("Take one reading a minute while the app is closed, for its 1 hour and 24 hour charts and its warnings.")
+                    }
+                }
+
+                ColorsChip {
+                    readonly property bool hasShortcut: monitorCard.keys.length > 0
+                    symbol: "keyboard"
+                    label: hasShortcut ? Translation.tr("Shortcut") : Translation.tr("Set shortcut")
+                    chosen: hasShortcut
+                    colContent: monitorCard.colOnPlate
+                    colChosen: monitorCard.colStrong
+                    colOnChosen: monitorCard.colOnStrong
+                    // No key ships for this app, so the list of shortcuts has nothing to edit:
+                    // go straight to the editor, with the action already filled in.
+                    onClicked: {
+                        const bound = HyprlandBinds.boundToGlobal("quickshell:monitorAppToggle")
+                            ?? HyprlandBinds.boundToGlobal("quickshell:monitorAppOpen");
+                        if (bound)
+                            HyprlandBinds.requestEditBind(bound);
+                        else
+                            HyprlandBinds.requestNewBind("global", "quickshell:monitorAppToggle",
+                                Translation.tr("Toggle System Monitor"));
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Choose the keys that open and close System Monitor.")
                     }
                 }
             }
