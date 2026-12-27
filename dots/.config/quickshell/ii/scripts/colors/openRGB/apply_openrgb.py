@@ -139,17 +139,20 @@ client = get_client(expected=expected_devices)
 if client is None:
     sys.exit(0)
 
-# Use the displayed palette, not color.txt: color.txt holds the source colour
-# picked from the wallpaper, which can differ (blue fallback on grey images).
+# LEDs follow the wallpaper colour (color.txt), except when the displayed
+# palette is neutral (monochrome theme): then they are plain white.
+generated_dir = os.path.join(state_dir, "user", "generated")
 new_color = [255, 255, 255]
-for filename, read in (
-    ("colors.json", lambda f: json.load(f)["primary"]),
-    ("color.txt", lambda f: f.read().strip()),
-):
+try:
+    with open(os.path.join(generated_dir, "colors.json"), "r") as f:
+        primary = hexToRGB(json.load(f)["primary"])
+    neutral = max(primary) - min(primary) < 16
+except Exception:
+    neutral = False
+if not neutral:
     try:
-        with open(os.path.join(state_dir, "user", "generated", filename), "r") as f:
-            new_color = hexToRGB(read(f))
-        break
+        with open(os.path.join(generated_dir, "color.txt"), "r") as f:
+            new_color = hexToRGB(f.read().strip())
     except Exception:
         pass
 
