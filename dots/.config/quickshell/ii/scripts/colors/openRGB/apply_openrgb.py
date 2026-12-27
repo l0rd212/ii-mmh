@@ -139,12 +139,17 @@ client = get_client(expected=expected_devices)
 if client is None:
     sys.exit(0)
 
-color_file = os.path.join(state_dir, "user", "generated", "color.txt")
+# Use the displayed palette, not color.txt: color.txt holds the source colour
+# picked from the wallpaper, which can differ (blue fallback on grey images).
 new_color = [255, 255, 255]
-if os.path.exists(color_file):
+for filename, read in (
+    ("colors.json", lambda f: json.load(f)["primary"]),
+    ("color.txt", lambda f: f.read().strip()),
+):
     try:
-        with open(color_file, "r") as f:
-            new_color = hexToRGB(f.read().strip())
+        with open(os.path.join(state_dir, "user", "generated", filename), "r") as f:
+            new_color = hexToRGB(read(f))
+        break
     except Exception:
         pass
 
