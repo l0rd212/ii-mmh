@@ -293,8 +293,9 @@ LockScreen {
                 var isLockWs = tempValues.includes(win.workspace.id) || win.workspace.id > 1000000;
                 if (isLockWs) {
                     var targetWs = 1;
-                    if (HyprlandData.monitors && win.monitor !== undefined && HyprlandData.monitors[win.monitor]) {
-                        var monName = HyprlandData.monitors[win.monitor].name;
+                    const winMonitor = HyprlandData.monitors.find(m => m.id === win.monitor);
+                    if (winMonitor) {
+                        var monName = winMonitor.name;
                         if (monName && root.savedWorkspaces[monName] && !tempValues.includes(root.savedWorkspaces[monName])) {
                             targetWs = root.savedWorkspaces[monName];
                         }
