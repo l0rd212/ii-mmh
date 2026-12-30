@@ -27,7 +27,7 @@ name: Native helpers
 
 on:
   push:
-    branches: [main, dev]
+    branches: [mmh]
     paths:
       - "dots/.config/quickshell/ii/scripts/**/*_src/**"
       - "dots/.config/quickshell/ii/**/*.cpp"
@@ -299,17 +299,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
-          path: main
-      - uses: actions/checkout@v4
-        with:
-          ref: dev
-          path: dev
+          ref: mmh
+          path: mmh
 
       - name: Delete old helper releases
         run: |
           keep=()
-          for tree in main dev; do
+          for tree in mmh; do
             rust="$tree/$II/scripts/rust-helpers.sh" cpp="$tree/$II/scripts/cpp-helpers.sh"
             # A head from before prebuilt helpers prints its usage here and builds
             # everything locally, so it has no release to keep.

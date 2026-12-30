@@ -12,7 +12,7 @@ name: Music backend
 
 on:
   push:
-    branches: [main, dev]
+    branches: [mmh]
     paths:
       - "dots/.config/quickshell/ii/scripts/ytmusic/kotlin/**"
       - "dots/.config/quickshell/ii/scripts/ytmusic/backend-bundle.sh"
@@ -123,13 +123,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { ref: main, path: main }
-      - uses: actions/checkout@v4
-        with: { ref: dev, path: dev }
+        with: { ref: mmh, path: mmh }
       - name: Delete old backends
         run: |
           keep=()
-          for tree in main dev; do
+          for tree in mmh; do
             [[ -f "$tree/$BUNDLE" ]] && keep+=("$(bash "$tree/$BUNDLE" tag)")
           done
           # Neither head has the player: nothing to compare with, so nothing to delete.

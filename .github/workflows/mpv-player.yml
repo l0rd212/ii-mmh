@@ -16,7 +16,7 @@ name: MpvPlayer plugin
 
 on:
   push:
-    branches: [main, dev]
+    branches: [mmh]
     paths:
       - "dots/.config/quickshell/ii/plugins/mpv-player/CMakeLists.txt"
       - "dots/.config/quickshell/ii/plugins/mpv-player/src/**"
@@ -203,13 +203,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { ref: main, path: main }
-      - uses: actions/checkout@v4
-        with: { ref: dev, path: dev }
+        with: { ref: mmh, path: mmh }
       - name: Delete old plugin releases
         run: |
           keep=()
-          for tree in main dev; do
+          for tree in mmh; do
             [[ -f "$tree/$PLUGIN_SCRIPT" ]] && keep+=("$(bash "$tree/$PLUGIN_SCRIPT" tag)")
           done
           ((${#keep[@]} > 0)) || exit 0
